@@ -1,4 +1,4 @@
-# Kindle Desk v2 · 老 Kindle 模块化桌面看板
+# Kindle Desk · 老 Kindle 模块化桌面看板
 
 把闲置的老 Kindle，变成可以每天使用的墨水屏桌面看板。
 
@@ -8,7 +8,7 @@
 
 > 宣传图为设备效果示意，屏幕使用虚构示例数据。核心功能已在 **Kindle Basic 7 / KT2（2014），固件 5.12.2.2，600×800** 上运行验证。公开包更换了开源字体并增加首次安装工具，通过电脑侧自检；其他机型尚未验证。
 
-**[下载 v2.0.0](https://github.com/fangheihei-137/kindle-desk/releases/tag/v2.0.0)** · [更新与待机实测](CHANGELOG.md)
+**当前版本 v1.0.0** · [更新记录与实机实测](CHANGELOG.md)
 
 ## 能做什么
 
