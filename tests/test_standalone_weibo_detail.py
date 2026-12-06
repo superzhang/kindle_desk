@@ -75,7 +75,7 @@ class WeiboDetail(unittest.TestCase):
             self.assertIn('正在加载',self.a.news_item['content']); release.set(); self.consume()
         self.assertFalse(self.a.news_item['detail_loading'])
         self.assertIn('来源：城市日报',self.a.news_item['content'])
-        self.assertIn('非微博原文',self.a.news_item['content'])
+        self.assertIn('不是榜单原文',self.a.news_item['content'])
         self.assertGreater(len(self.a.news_pages),1)
         self.assertEqual(self.a.frame().size,(600,800))
         self.a.handle_action('news_next'); self.assertEqual(self.a.news_page,1)

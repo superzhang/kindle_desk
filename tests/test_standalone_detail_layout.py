@@ -79,7 +79,10 @@ class DetailLayout(unittest.TestCase):
     def test_native_tabs_module_return_and_cycle_settings(self):
         self.a.handle_action('settings')
         self.a.handle_action(self.a.tap_action(120,210)); self.assertEqual(self.a.mode,'module_picker')
-        self.a.handle_action(self.a.tap_action(100,420)); self.assertEqual(self.a.mode,'settings')
+        # 按模块清单里 usage 的实际位置算点击点，行距改了也不用再改这里。
+        keys=[key for key,_,_,_ in modules.CATALOG]
+        row_y=ui.PICKER_TOP+keys.index('usage')*ui.PICKER_STEP+30
+        self.a.handle_action(self.a.tap_action(100,row_y)); self.assertEqual(self.a.mode,'settings')
         self.assertEqual(self.a.store.read()['settings']['panel_module'],'usage')
         while not self.a.requests.empty(): self.a.handle_action(self.a.requests.get_nowait())
         self.assertEqual(self.a.mode,'settings')

@@ -132,8 +132,15 @@ class FrameworkRecovery(unittest.TestCase):
         device=app.Device.__new__(app.Device); device.gui_stopped=True
         history=[]; device.framework_bridge=Mock()
         device.framework_bridge.close.side_effect=lambda:history.append('release')
-        with patch.object(app,'command',side_effect=lambda args:history.append('start')):
+        def runner(args,**kwargs):
+            # command 现在带 timeout；status 回「已停止」让等待循环立刻退出，测试不必空转
+            history.append('start')
+            return (0,'stop/waiting') if args[:2]==['initctl','status'] else (0,'0')
+        with patch.object(app,'command',side_effect=runner),patch.object(app.time,'sleep'):
             device.restore_gui()
-        self.assertEqual(history,['release','start']); self.assertFalse(device.gui_stopped)
+        # 第一件事必须是释放 lipc 服务名，后面才允许 initctl start
+        self.assertEqual(history[0],'release')
+        self.assertIn('start',history[1:])
+        self.assertFalse(device.gui_stopped)
 
 if __name__=='__main__': unittest.main()

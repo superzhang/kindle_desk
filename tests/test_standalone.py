@@ -95,11 +95,18 @@ class Tests(unittest.TestCase):
             device.close()
     def test_failed_gui_stop_does_not_draw(self):
         calls=[]
+        state={'restoring':False}
         def command(args,timeout=30):
-            calls.append(args); return 0,'lab126_gui start/running'
+            calls.append(args)
+            # frameworkStarted 读不到 => 视为服务名已释放，不用再等
+            if args[:2]==['lipc-get-prop','com.lab126.kaf']: return 0,'0'
+            # 退出阶段让它显示「已停止」，否则 restore_gui 会真的空转满 90 秒
+            if args[:2]==['initctl','status'] and state['restoring']: return 0,'stop/waiting'
+            return 0,'lab126_gui start/running'
         with patch.object(app,'command',command),patch.object(app.time,'sleep'):
             device=app.Device(None)
             with self.assertRaises(RuntimeError): device.display('/tmp/frame.png')
+            state['restoring']=True
             device.close()
         self.assertNotIn(['eips','-g','/tmp/frame.png'],calls)
         self.assertIn(['initctl','start','lab126_gui'],calls)

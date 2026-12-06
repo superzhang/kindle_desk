@@ -12,7 +12,9 @@
 - 今日诗词：新增 `poetry.py` 接入今日诗词接口，当天缓存、限流退避、悼亡题材过滤；每日一句可选「今日诗词」来源，手机页可「换一句」。
 - 首页：右下三个图标去掉外框、收成 36×44 紧贴热区，设置图标由齿轮改为三条滑杆（齿轮在这个尺寸下会糊成太阳）。
 - 模块：`countdowns`、`feeds`、`homeassistant` 拆分，手机后台同步更新。
-- 测试：新增 `check_slots` / `check_home` / `check_phone` / `check_standby` / `check_poetry` 五套回归，覆盖槽位容量、图标点击区、待机版式与诗词抓取。
+- 修复：`install.py`、`updater.CORE` 与 `sync_standalone.py` 三处文件清单都漏了新模块，全新安装或无线更新后会因为缺 `quotes`/`layout`/`homeassistant` 起不来。现在统一以 `updater.CORE` 为唯一来源，另外两处在其基础上补 `updater.py` 和入口脚本。
+- 修复：模块选择页七项按 90 行距排到了底部按钮上，最后一项说明被压住；行距收到 84，渲染与点击判定共用同一组常量。
+- 测试：新增 `check_slots` / `check_home` / `check_phone` / `check_standby` / `check_poetry` 五套回归，覆盖槽位容量、图标点击区、待机版式与诗词抓取；同时更新了若干因布局与返回值变化而失效的旧断言。
 
 ## v2.0.0 · 2026-11-03
 

@@ -1750,11 +1750,16 @@ def render_countdowns(config,current=None):
     _draw_buttons(d,('返回','',''))
     return image
 
+# 模块选择列表的起点与行距：渲染和点击判定共用，改一处两边一起动。
+PICKER_TOP=116
+PICKER_STEP=84
+
 def render_module_picker(config):
     import modules
     image,d=section_frame('选择模块','仅更换中间区域 · 更多设置请扫码')
+    # 七项要全部落在底部两个按钮上方（按钮从 728 起），行距按此反推，别再压住最后一项。
     for index,(key,title,description,_) in enumerate(modules.CATALOG):
-        y=120+index*90
+        y=PICKER_TOP+index*PICKER_STEP
         active=key==modules.selected(config)
         if active: d.rounded_rectangle((30,y,570,y+78),radius=6,fill=0)
         d.text((48,y+13),title,font=font(23,True),fill=255 if active else 0,anchor='lt')

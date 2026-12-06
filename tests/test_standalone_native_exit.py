@@ -56,10 +56,20 @@ class NativeExit(unittest.TestCase):
         device.old_prevent='1'; device.gui_stopped=True; device.firewall=None
         history=[]; device.framework_bridge=Mock()
         device.framework_bridge.close.side_effect=lambda:history.append('bridge_closed')
-        with patch.object(app,'command',side_effect=lambda args:history.append(args)):
+        def runner(args,**kwargs):
+            # 命令现在带 timeout 关键字；统一回「没起来」，避免测试真的等 90 秒
+            history.append(args)
+            return 0,'stop/waiting'
+        # 关闭前必须先把 inhibit 归零，且不能把之前记录的 '1' 再写回去
+        with patch.object(app,'command',side_effect=runner),patch.object(app.time,'sleep'):
             device.close()
-        self.assertEqual(history,[['lipc-set-prop','com.lab126.powerd','preventScreenSaver','0'],
-                                  'bridge_closed',['initctl','start','lab126_gui']])
+        self.assertEqual(history[0],'bridge_closed','要先释放 lipc 服务名')
+        self.assertIn(['initctl','start','lab126_gui'],history)
+        # 顺序是关键：先拉起原生界面，再解除防休眠；反过来容易在休眠中拉框架导致重启
+        writes=[i for i,item in enumerate(history) if isinstance(item,list) and item[:3]==['lipc-set-prop','com.lab126.powerd','preventScreenSaver']]
+        self.assertTrue(writes,'退出时必须写一次 preventScreenSaver')
+        self.assertEqual([history[i][-1] for i in writes],['0'],'不能把旧的 preventScreenSaver=1 恢复回去')
+        self.assertGreater(writes[0],history.index(['initctl','start','lab126_gui']))
 
     def test_usb_exit_closes_power_and_server_before_native_handoff(self):
         history=[]; self.a.device=Mock(); power=Mock(); server=Mock()

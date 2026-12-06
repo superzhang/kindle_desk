@@ -7,7 +7,10 @@ from datetime import datetime
 import ast, hashlib, os, shutil, sys, json
 
 ROOT=Path(__file__).resolve().parent
-PROGRAM=['app.py','pages.py','renderer.py','store.py','native_input.py','device_control.py','modules.py','phone.py','updater.py','start.sh']
+sys.path.insert(0,str(ROOT))
+import updater
+# 与 install.py 同一个来源，新增模块只改 updater.CORE 一处
+PROGRAM=list(updater.CORE)+['updater.py','start.sh']
 LIBRARY_ENTRY='IndependentDashboard.sh'
 
 def find_kindle():

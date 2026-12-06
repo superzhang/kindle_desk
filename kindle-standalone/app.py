@@ -1360,8 +1360,9 @@ class Application:
             action=self.slot_action(x,y)
             if action: return action
         elif mode=='module_picker':
-            if 30<=x<570 and 120<=y<660:
-                index=(y-120)//90
+            bottom=ui.PICKER_TOP+len(modules.CATALOG)*ui.PICKER_STEP
+            if 30<=x<570 and ui.PICKER_TOP<=y<bottom:
+                index=(y-ui.PICKER_TOP)//ui.PICKER_STEP
                 if index<len(modules.CATALOG): return ('select_module',modules.CATALOG[index][0])
             if 30<=x<202 and 728<=y<777: return self.module_return
             if 214<=x<386 and 728<=y<777: return 'pair'

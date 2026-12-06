@@ -70,9 +70,12 @@ class FeatureTests(unittest.TestCase):
     def test_history_tap_pagination_detail_and_return(self):
         self.a.state['news']=[self.news(i,i/10) for i in range(14)]
         self.a.frame(capture=True)
-        self.assertEqual(self.a.tap_action(130,360),'panel_detail')
+        # 详情与刷新都会带上资讯来源（返回元组），这里只校验动作名，不锁死参数形状。
+        detail=self.a.tap_action(130,360)
+        self.assertEqual(detail[0] if isinstance(detail,tuple) else detail,'panel_detail')
         self.assertEqual(self.a.tap_action(480,360),'module_picker')
-        self.assertEqual(self.a.tap_action(550,360),'panel_refresh')
+        refresh=self.a.tap_action(550,360)
+        self.assertEqual(refresh[0] if isinstance(refresh,tuple) else refresh,'panel_refresh')
         self.a.handle_action(self.a.tap_action(130,360)); self.a.frame(capture=True)
         self.assertFalse(self.a.news_wake.is_set())
         self.assertEqual(self.a.news_list_total,3)

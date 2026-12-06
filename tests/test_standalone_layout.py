@@ -71,10 +71,12 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(ui.todo_items(self.a.store.read())[-1]['id'],'t6')
         image=ui.render_todos(self.a.store.read(),1)
         self.assertEqual(image.size,(600,800))
-    def test_dashboard_regions_five_events_and_icons(self):
+    def test_dashboard_regions_seven_events_and_icons(self):
         self.draw()
-        self.assertEqual(len(self.a.shown_events),5)
-        for point,action in [((150,210),'weather'),((430,165),'todos'),((90,570),'agenda'),((370,735),'pair'),((510,735),'quit')]:
+        # 通栏日程把日期与标题压到同一行后，下半屏能放 7 条（两列，右下角让给图标）。
+        self.assertEqual(len(self.a.shown_events),7)
+        for point,action in [((150,210),'weather'),((430,165),'todos'),((90,570),'agenda'),
+                             ((484,740),'pair'),((520,740),'settings'),((556,740),'quit')]:
             self.assertEqual(self.a.tap_action(*point),action)
         self.assertIsNone(self.a.tap_action(20,740))
         self.assertNotEqual(self.a.tap_action(100,740),'editor')

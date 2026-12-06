@@ -2,7 +2,12 @@
 import ast,errno,hashlib,io,json,os,re,shutil,signal,subprocess,sys,time,uuid,zipfile
 from pathlib import Path
 ROOT=Path(__file__).resolve().parent
-CORE=('app.py','renderer.py','pages.py','store.py','native_input.py','device_control.py','modules.py','phone.py')
+# 运行期必需的程序文件。install.py 与 sync_standalone.py 都以这份为准再补上
+# updater.py 和两个 shell 入口，避免新增模块时三处清单各漏一个。
+# updater.py 自己不在这里：无线更新途中替换更新器本身风险太大，留给 USB。
+CORE=('app.py','renderer.py','layout.py','pages.py','store.py','native_input.py',
+      'device_control.py','modules.py','quotes.py','poetry.py','countdowns.py',
+      'feeds.py','homeassistant.py','phone.py')
 MAX_PACKAGE=4*1024*1024
 MAX_EXPANDED=8*1024*1024
 

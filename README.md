@@ -80,17 +80,25 @@ python install.py F:/
 
 ## 画面预览
 
-以下为示例数据。截图取自上游 v2.0.0 时期，本版新增的四槽位布局、待机整句与今日诗词尚未补拍。
+以下均为示例数据，全部由 `python scripts/render_demo.py` 按实测机分辨率 1072×1436 生成，不含任何真实日程。
 
-<img src="docs/images/features.png" alt="老 Kindle 的六种新用途：天气、日程、待办、计时、农历与资讯" width="560">
+<img src="docs/images/features.png" alt="一台老 Kindle 的六种新用途：桌面看板、待机桌面与整句诗词" width="560">
 
-| 首页 | 可调番茄钟 | 日历 |
+| 首页（默认四槽位） | 待机：整句名言 | 待机：整首词，日历让位 |
 | --- | --- | --- |
-| ![首页](docs/images/dashboard.png) | ![番茄钟](docs/images/timer-running.png) | ![日历](docs/images/calendar.png) |
+| ![首页](docs/images/dashboard.png) | ![待机整句](docs/images/standby-quote.png) | ![整首词](docs/images/standby-poem.png) |
 
-| 自选模块 | 待机大日历 |
-| --- | --- |
-| ![自选模块](docs/images/modules.png) | ![待机大日历](docs/images/standby-calendar.png) |
+| 待机大日历 | 底槽倒数日 | 中部室内环境 |
+| --- | --- | --- |
+| ![待机大日历](docs/images/standby-calendar.png) | ![倒数日](docs/images/dashboard-countdown.png) | ![室内环境](docs/images/dashboard-home.png) |
+
+| 日历 | 天气与七天预报 | 模块选择 |
+| --- | --- | --- |
+| ![日历](docs/images/calendar.png) | ![天气](docs/images/weather.png) | ![模块选择](docs/images/modules.png) |
+
+| 番茄钟设置 | 番茄钟进行中 | 本机输入 |
+| --- | --- | --- |
+| ![番茄钟设置](docs/images/timer-setup.png) | ![番茄钟进行中](docs/images/timer-running.png) | ![本机输入](docs/images/native-input.png) |
 
 ## 数据和项目结构
 

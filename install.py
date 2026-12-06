@@ -6,9 +6,10 @@ ROOT=Path(__file__).resolve().parent
 SOURCE=ROOT/'kindle-standalone'
 sys.path.insert(0,str(SOURCE))
 from store import initialize_data
+from updater import CORE
 
-FILES=('app.py','renderer.py','native_input.py','pages.py','store.py','updater.py','device_control.py','modules.py','phone.py',
-       'start.sh','IndependentDashboard.sh')
+# 程序清单以 updater.CORE 为准，再补更新器和两个入口脚本
+FILES=CORE+('updater.py','start.sh','IndependentDashboard.sh')
 IGNORE=shutil.ignore_patterns('__pycache__','*.pyc','*.pyo')
 
 def check_source():
