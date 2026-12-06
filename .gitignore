@@ -1,0 +1,24 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+kindle-standalone/data/
+**/wireless-device.json
+**/backups/
+**/updates/
+*.log
+dist/
+.DS_Store
+Thumbs.db
+kindle-standalone/界面预览/
+kindle-standalone/assets/*.ttc
+kindle-standalone/assets/arial*.ttf
+kindle-standalone/assets/msyh*
+# Wi-Fi 凭据与设备运行时状态，绝不入库
+kindle-standalone/wifi.conf
+kindle-standalone/wifi.active
+kindle-standalone/diag.txt
+# 本地预览图、临时产物
+kindle-standalone/out/
+out/
+*.moved

@@ -1,0 +1,301 @@
+"""待机画面「只留日历与名言」模式的回归：设置项能存能清 + 两种版式的绘制内容。
+
+判定方式不靠肉眼看图：临时接管 new_canvas，把画面上每一段文字连同坐标记下来，
+再断言宽版画了「今日及以后」、紧凑版没画，名言在紧凑版里换到居中大字的位置。
+"""
+import copy, os, sys, tempfile, threading, urllib.error, urllib.parse, urllib.request
+from datetime import datetime
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+os.environ.setdefault('KINDLE_SCREEN', '1072x1436')
+
+import app as application
+import renderer as ui
+import store
+from store import atomic_json
+
+TZ = ui.TZ
+
+ENV_STATE = {
+    'weather': {
+        'current': dict(temperature_2m=26.4, weather_code=2),
+        'daily': dict(time=['2026-12-06', '2026-12-07'], weather_code=[2, 61],
+                      temperature_2m_min=[18.2, 16.9], temperature_2m_max=[27.6, 24.2],
+                      precipitation_probability_max=[10, 80]),
+    },
+    'weather_at': datetime(2026, 12, 6, 20, 5).isoformat(),
+    'home': {
+        'configured': True, 'error': '',
+        'at': datetime(2026, 12, 6, 20, 11, tzinfo=TZ).timestamp(),
+        'values': {
+            'temp': {'ok': True, 'value': 28.0, 'unit': '°C', 'entity': 'sensor.t'},
+            'humidity': {'ok': True, 'value': 38.5, 'entity': 'sensor.h'},
+            'pm25': {'ok': True, 'value': 7.0, 'entity': 'sensor.p'},
+        },
+    },
+}
+
+EVENTS = [
+    dict(id='a1', date='2026-12-06', time='14:00', title='产品评审会', note=''),
+    dict(id='a2', date='2026-12-08', time='19:30', title='和小林吃饭', note=''),
+]
+
+BASE = dict(settings=dict(store.DEFAULT_SETTINGS), events=copy.deepcopy(EVENTS),
+            countdowns=[dict(id='c1', title='春节', date='2027-02-06', note='')])
+
+
+class Recorder:
+    """把 text() 调用记下来，其余属性直接转给真正的绘图对象。"""
+
+    def __init__(self, inner):
+        self.inner = inner
+        self.calls = []
+        self.rects = []
+
+    def rectangle(self, xy, **kwargs):
+        self.rects.append(tuple(xy))
+        return self.inner.rectangle(xy, **kwargs)
+
+    def text(self, xy, text, **kwargs):
+        size = getattr(kwargs.get('font'), 'size', None)
+        self.calls.append((round(xy[0]), round(xy[1]), str(text), kwargs.get('anchor'), size))
+        return self.inner.text(xy, text, **kwargs)
+
+    def __getattr__(self, name):
+        return getattr(self.inner, name)
+
+    def find(self, needle):
+        return [call for call in self.calls if needle in call[2]]
+
+
+def render(config, moment=None, extra_state=None):
+    """渲染一帧并返回 (image, 文字录制器)。"""
+    box = {}
+    original = ui.new_canvas
+
+    def patched():
+        image, draw = original()
+        box['recorder'] = Recorder(draw)
+        return image, box['recorder']
+
+    ui.new_canvas = patched
+    try:
+        state = dict(battery=62, battery_at=datetime(2026, 12, 6, 20, 5).isoformat())
+        state.update(extra_state or {})
+        image = ui.render_screensaver(config, state,
+                                      moment or datetime(2026, 12, 6, 20, 5, tzinfo=TZ))
+    finally:
+        ui.new_canvas = original
+    return image, box['recorder']
+
+
+def config_with(**patch):
+    config = copy.deepcopy(BASE)
+    config['settings'].update(patch)
+    return config
+
+
+def build_server():
+    root = Path(tempfile.mkdtemp())
+    (root / 'data').mkdir()
+    atomic_json(root / 'data' / 'agenda.json',
+                dict(token='c' * 32, revision=0, city='北京', events=[], todos=[], settings={}))
+    application_ = application.Application(root)
+    server = ThreadingHTTPServer(('127.0.0.1', 0), application_.handler())
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return application_, server, 'http://127.0.0.1:%d' % server.server_address[1]
+
+
+def main():
+    application_, server, base = build_server()
+    prefix = '/' + application_.token
+    csrf = application_.csrf
+
+    def get_page(path):
+        with urllib.request.urlopen(base + path, timeout=10) as response:
+            return response.status, response.read().decode('utf-8')
+
+    def submit(**values):
+        payload = dict(csrf=csrf, revision=str(application_.store.read()['revision']))
+        payload.update(values)
+        body = urllib.parse.urlencode(payload).encode()
+        request = urllib.request.Request(base + prefix + '/manage-action', data=body, method='POST')
+        request.add_header('Content-Type', 'application/x-www-form-urlencoded')
+        opener = urllib.request.build_opener(urllib.request.HTTPRedirectHandler())
+        try:
+            with opener.open(request, timeout=10) as response:
+                return response.status
+        except urllib.error.HTTPError as error:
+            return error.code
+
+    # 1. 手机设置页出现「待机下方日程」，并且默认显示（老配置没有这个键也得是显示）
+    status, html = get_page(prefix + '/settings')
+    assert status == 200, status
+    assert 'name="standby_agenda"' in html, '设置页缺少待机日程开关'
+    assert '只留日历和名言' in html, '开关文案没跟上'
+    assert application_.store.read()['settings']['standby_agenda'] is True, '默认应该显示日程'
+    print('1 设置页出现「待机下方日程」开关 OK')
+
+    # 2. 能关能开，非法值拒绝
+    assert submit(action='settings', standby_agenda='0') == 200
+    assert application_.store.read()['settings']['standby_agenda'] is False, '关不掉'
+    assert submit(action='settings', standby_agenda='1') == 200
+    assert application_.store.read()['settings']['standby_agenda'] is True, '开不回来'
+    assert submit(action='settings', standby_agenda='也许') == 400, '非法值应该被拒绝'
+    print('2 开关可存可清，非法值被拒 OK')
+
+    # 3. 默认（显示日程）版式：还在画「今日及以后」，名言是一行小字挨着日期
+    image, record = render(config_with(quote_source='philosophy'))
+    assert record.find('今日及以后'), '宽版应该画今日及以后'
+    assert record.find('项'), '宽版应该画条数'
+    quotes = [call for call in record.calls if call[2].startswith('——')]
+    assert quotes and quotes[0][1] == 115, '宽版名言基线应在 115，实际 %r' % quotes[:1]
+    print('3 宽版仍画「今日及以后」，名言维持单行小字 OK')
+
+    # 4. 紧凑版：不画日程区，名言换到居中的大字位置（x=300，顶端 110）
+    image, record = render(config_with(standby_agenda=False, quote_source='philosophy',
+                                       quote_authors='kongzi'))
+    assert not record.find('今日及以后'), '紧凑版不该再画今日及以后'
+    assert not record.find(' 项'), '紧凑版不该再画条数'
+    body = [call for call in record.calls if call[1] == 110 and call[3] == 'mt']
+    assert body, '紧凑版名言应该居中起始于 y=110，实际 %r' % record.calls[:6]
+    assert all(call[0] == 300 for call in body), '名言该水平居中到 300，实际 %r' % body
+    author = [call for call in record.calls if call[2].startswith('——')]
+    assert author and author[0][0] == 300 and author[0][1] > 140, '作者应居中排在名言下方：%r' % author
+    print('4 紧凑版只留日历与名言，名言居中放大 OK（%s）' % body[0][2])
+
+    # 5. 名言也关掉时，紧凑版只剩日历，不能留下空洞的横线
+    image, record = render(config_with(standby_agenda=False, quote_enabled=False))
+    assert not record.find('今日及以后') and not record.find('——'), '关掉名言后不该再有作者行'
+    print('5 紧凑版同时关名言只留日历 OK')
+
+    # 6. 一整年逐月出帧：4/5/6 周的月份都不能炸，格子不能越出画布
+    for month in range(1, 13):
+        for mode in (True, False):
+            moment = datetime(2027, month, 15, 9, 0, tzinfo=TZ)
+            image, record = render(config_with(standby_agenda=mode), moment)
+            assert image.size == (1072, 1436), image.size
+            # 格子是按 top/bottom 均分的，底线必须落在预留位置，不能压到页脚
+            cells = [rect for rect in record.rects if rect[2] - rect[0] == 77]
+            assert cells, '%d 月 mode=%s 没画出日历格' % (month, mode)
+            floor = 541 if mode else 736
+            tallest = max(rect[3] for rect in cells)
+            assert tallest <= floor, '%d 月 mode=%s 最后一格压到 %d，应不超过 %d' % (month, mode, tallest, floor)
+            assert min(rect[1] for rect in cells) >= 150, '%d 月 mode=%s 网格顶到了头部' % (month, mode)
+    print('6 全年 12 个月 × 两种版式出帧 OK')
+
+    # 7. 环境带：天气 + 室内各一块，都带采样时刻；默认不显示
+    config = config_with(standby_agenda=False)
+    image, record = render(config)
+    assert not record.find('室内'), '默认不该显示室内环境'
+    assert not record.find('更新'), '默认不该显示环境带时间戳'
+
+    _, record = render(config_with(standby_agenda=False, standby_weather=True, standby_home=True),
+                       extra_state=ENV_STATE)
+    assert record.find('今天 18°~28°'), '左栏应是今天的高低与采样时刻：%r' % [call[2] for call in record.calls]
+    assert record.find('明天 17°~24°'), '右栏应是明天的高低温'
+    assert record.find('降水 80%'), '明天要给降水概率'
+    assert record.find('多云') and record.find('雨'), '今天/明天各自的天气词都要有'
+    home_line = [call for call in record.calls if call[2].startswith('室内')]
+    assert home_line and home_line[0][1] < 100, '室内环境应挪到日期行（y<100），实际 %r' % home_line[:1]
+    print('7 环境带默认关闭，开启后左今天右明天、室内挪到日期行 OK')
+
+    # 8. 只开天气或只开室内，另一块不能偷偷冒出来
+    _, record = render(config_with(standby_agenda=False, standby_weather=True), extra_state=ENV_STATE)
+    assert record.find('多云') and not record.find('室内'), '只开天气时不该出现室内'
+    _, record = render(config_with(standby_agenda=False, standby_home=True), extra_state=ENV_STATE)
+    assert record.find('室内') and not record.find('多云'), '只开室内时不该出现天气带'
+    cells = [rect for rect in record.rects if rect[2] - rect[0] == 77]
+    assert max(rect[3] for rect in cells) == 736, '只有室内单行时不该压缩日历'
+    print('8 单独开启天气或室内互不串台 OK')
+
+    # 9. 开了但没有数据时不画空带子，日历也不能莫名缩短
+    image, record = render(config_with(standby_agenda=False, standby_weather=True, standby_home=True))
+    assert not record.find('室内') and not record.find('多云'), '没数据不该画带子'
+    cells = [rect for rect in record.rects if rect[2] - rect[0] == 77]
+    assert max(rect[3] for rect in cells) == 736, '没有环境带时日历应撑到底部'
+    print('9 没有天气/室内数据时不画空带子 OK')
+
+    # 10. 有带子时宽版日程从 3 条减到 2 条，且都在日历下方
+    _, record = render(config_with(standby_agenda=True, standby_weather=True, standby_home=True),
+                       extra_state=ENV_STATE)
+    cells = [rect for rect in record.rects if rect[2] - rect[0] == 77]
+    grid_bottom = max(rect[3] for rect in cells)
+    assert grid_bottom <= 610, '宽版日历应停在 610 以内，实际 %d' % grid_bottom
+    rows = sorted({call[1] for call in record.calls
+                   if call[2] in ('产品评审会', '和小林吃饭', '交季度报表')
+                   and call[1] > grid_bottom})
+    assert len(rows) == 2, '带子占了位置，宽版日程只该留两条，实际 %r' % rows
+    assert min(rows) > grid_bottom, '日程必须落在日历下方'
+    _, record = render(config_with(standby_agenda=False, standby_weather=True, standby_home=True),
+                       extra_state=ENV_STATE)
+    cells = [rect for rect in record.rects if rect[2] - rect[0] == 77]
+    assert 734 <= max(rect[3] for rect in cells) <= 736, '紧凑版有天气带时日历仍要填到底部，实际 %d' % max(rect[3] for rect in cells)
+    print('10 有天气带时宽版日程减到两条、紧凑版日历仍填满底部 OK')
+
+    # 11. 天气在日历上方，且数字放大；日历格子压到日程版那个量级
+    for month in (12, 1, 5):
+        _, record = render(config_with(standby_agenda=False, standby_weather=True, standby_home=True),
+                           moment=datetime(2027, month, 15, 20, 5, tzinfo=TZ), extra_state=ENV_STATE)
+        cells = [rect for rect in record.rects if rect[2] - rect[0] == 77]
+        grid_top = min(rect[1] for rect in cells)
+        band = [call for call in record.calls if call[2] in ('26°', '24°')]
+        assert len(band) == 2, '%d 月天气两块都该画，实际 %r' % (month, [c[2] for c in record.calls])
+        assert all(call[1] < grid_top for call in band), '%d 月天气应在日历上方' % month
+        assert max(call[1] for call in band) <= 222, '%d 月天气带该顶在日期行下面，实际 %r' % (month, [c[1] for c in band])
+        assert max(call[4] for call in band) >= 40, '%d 月天气数字要放大，实际字号 %r' % (month, [c[4] for c in band])
+        tallest = max(rect[3] - rect[1] for rect in cells)
+        assert 56 <= tallest <= 80, '%d 月格子高度应在 56~80，实际 %d' % (month, tallest)
+        assert max(rect[3] for rect in cells) <= 738, '%d 月日历压到页脚了，实际 %d' % (month, max(rect[3] for rect in cells))
+    print('11 紧凑版天气在日历上方并放大、格子收到 56~80 OK')
+
+    # 12. 宽版（有日程）同样把天气放在日历上方
+    for month in (12, 1, 5):
+        _, record = render(config_with(standby_agenda=True, standby_weather=True, standby_home=True),
+                           moment=datetime(2027, month, 15, 20, 5, tzinfo=TZ), extra_state=ENV_STATE)
+        cells = [rect for rect in record.rects if rect[2] - rect[0] == 77]
+        grid_top = min(rect[1] for rect in cells)
+        band = [call for call in record.calls if call[2] in ('26°', '24°')]
+        assert band and all(call[1] < grid_top for call in band), '%d 月宽版天气应在日历上方' % month
+        assert max(rect[3] for rect in cells) <= 610, '%d 月宽版日历压到日程区了' % month
+        heads = [call for call in record.calls if call[2] == '今日及以后']
+        assert heads and heads[0][1] > max(rect[3] for rect in cells), '%d 月「今日及以后」应在日历下方' % month
+    print('12 宽版天气在日历上方、日程区跟着下移 OK')
+
+    # 13. 整句超过两行时：日历让位，句子一个字都不能少，作者仍收在末尾
+    poem = ('秋晚佳晨重物华，高台复帐驻鸣笳。邃阁清尊留客久，层城画角警霜多。'
+            '疏林小彴高通马，浅水残阳细度鸦。白发更堪时节换，黄花长负岁寒花。')
+    original = ui.quote_of_day
+    ui.quote_of_day = lambda *args, **kwargs: (poem, '宋祁《九日置酒》')
+    try:
+        _, record = render(config_with(standby_agenda=False, standby_weather=True, standby_home=True),
+                           extra_state=ENV_STATE)
+        _, bare = render(config_with(standby_agenda=False), extra_state=ENV_STATE)
+    finally:
+        ui.quote_of_day = original
+    _, short = render(config_with(standby_agenda=False, quote_source='philosophy'), extra_state=ENV_STATE)
+    assert not [rect for rect in record.rects if rect[2] - rect[0] == 77], '长句版不该再画日历格子'
+    assert not [rect for rect in bare.rects if rect[2] - rect[0] == 77], '没有天气时长句版也不该画日历'
+    drawn = sorted([call for call in record.calls if call[2] in poem and call[3] == 'mt'], key=lambda call: call[1])
+    assert ''.join(call[2] for call in drawn) == poem, '整句要一字不漏，实际 %r' % [call[2] for call in drawn]
+    assert len(drawn) >= 3, '八句诗在 540 宽里至少折成三行，实际 %d 行' % len(drawn)
+    assert not [call for call in record.calls if '…' in call[2]], '整句版不该出现省略号'
+    author = [call for call in record.calls if call[2].startswith('——')]
+    assert author and author[0][1] > drawn[-1][1], '作者应排在最后一行诗下面：%r' % author[:1]
+    band = [call for call in record.calls if call[2] in ('26°', '24°')]
+    assert band and max(call[1] for call in band) < 232, '天气带应顶在日期行下面：%r' % [c[1] for c in band]
+    assert max(call[1] for call in band) < drawn[0][1], '整句应在天气带下方，不能压上去'
+    assert drawn[0][1] >= 232, '整句首行应落在天气带下面，实际 %d' % drawn[0][1]
+    # 短句（两行以内）仍要保留日历，别把好用的月份视图一并砍了
+    assert [rect for rect in short.rects if rect[2] - rect[0] == 77], '两行以内的名言仍应保留日历'
+    print('13 长句自动改为整句居中原样显示、日历让位，短句仍留日历 OK（%d 行）' % len(drawn))
+
+    server.shutdown()
+    print('OK 全部通过')
+
+
+if __name__ == '__main__':
+    main()
