@@ -34,7 +34,8 @@ if [ ! -f "$CONF" ]; then
     eips 2 2 "no wifi.conf"
     exit 1
 fi
-cat "$CONF"
+# 只回显 SSID，密码打码：这个日志经常被发给别人排障，不能带明文 PSK
+sed -e 's/^PSK=.*/PSK=***/' "$CONF"
 PSK=$(sed -n 's/^PSK=//p' "$CONF" | head -1)
 echo "PSK 长度 = ${#PSK}"
 
