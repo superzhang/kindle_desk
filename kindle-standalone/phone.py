@@ -207,11 +207,16 @@ def settings_page(app,prefix,message=''):
     inner='<h2>夜间自动熄屏</h2><p class="muted">到点自动进入待机，早上到时间自动回到看板。设备会随系统一起休眠，比整夜亮屏省电。</p>'+select('night_enabled','开关',int(settings['night_enabled']),[(1,'开启'),(0,'关闭')])+field('night_start','熄屏时间',settings['night_start'],kind='time')+field('night_end','回到看板时间',settings['night_end'],kind='time')+'<p class="muted">夜间被手动唤醒后，会先给 10 分钟再判断，不会刚点两下就睡回去。</p>'
     body+=setting_card(app,prefix,config,inner,'保存夜间设置')
     chosen_authors=[part for part in str(settings.get('quote_authors') or '').split(',') if part]
-    today_text,today_author=quotes.quote_of_day(None,settings['quote_source'],chosen_authors,())
-    inner='<h2>每日一句</h2><p class="muted">待机日历和看板顶部的那一行。同一天始终同一句，过零点自动换。选「今日诗词」时每天联网取一条并存下来，取不到就用内置的那句，不会空着。</p>'
+    sources=quotes.enabled_sources(settings)
+    today_text,today_author=quotes.quote_of_day(None,sources,chosen_authors,())
+    inner='<h2>每日一句</h2><p class="muted">待机日历和看板顶部的那一行。同一天始终同一句，过零点自动换。下面勾几个来源就轮着来、一天一换；一个都不勾按励志与哲理混合算，要整句不显示请用上面的「显示」。</p>'
     inner+=select('quote_enabled','显示',int(settings['quote_enabled']),[(1,'显示'),(0,'不显示')])
-    inner+=select('quote_source','内容',settings['quote_source'],[('both','哲理与励志混合'),('philosophy','只用哲学家'),('motivation','只用励志短句'),('poetry','今日诗词 · 联网')])
-    inner+='<label style="margin-top:16px">哲学家 · 一个都不勾表示全部</label>'
+    inner+='<label style="margin-top:16px">内容来源 · 勾几个就轮着来</label>'
+    inner+='<input type="hidden" name="quote_src_present" value="1"><div class="picks">'
+    for key,label,_name,hint in quotes.SOURCES:
+        checked=' checked' if settings.get(key) is True else ''
+        inner+='<label><input type="checkbox" name="quote_src" value="'+e(key)+'"'+checked+'><span>'+e(label)+'<small>'+e(hint)+'</small></span></label>'
+    inner+='</div><label style="margin-top:16px">哲学家 · 一个都不勾表示全部</label>'
     inner+='<input type="hidden" name="quote_authors_present" value="1"><div class="picks">'
     for key,name,book in quotes.author_names():
         inner+='<label><input type="checkbox" name="quote_authors" value="'+e(key)+'"'+(' checked' if key in chosen_authors else '')+'><span>'+e(name)+'<small>'+e(book)+'</small></span></label>'
@@ -229,7 +234,7 @@ def settings_page(app,prefix,message=''):
         body+='<p class="quote">'+e(cached['content'])+'</p>'
         body+='<p class="muted">'+e(poetry.label(cached)+(' · '+cached['category'] if cached.get('category') else ''))+'</p>'
     else:
-        body+='<p class="notice">还没有缓存。把上面的「内容」设成今日诗词后，Kindle 联网时会自动取一句。</p>'
+        body+='<p class="notice">还没有缓存。在上面「内容来源」里勾上「今日诗词」后，Kindle 联网时会自动取一句。</p>'
     body+=form(prefix,app.csrf,config['revision'],'poetry_refresh')+'<button class="secondary" type="submit">换一句诗词</button></form>'
     body+='</section>'
     options=[(key,layout.LABELS[key]) for key in layout.MODULES]

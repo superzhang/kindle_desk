@@ -48,7 +48,10 @@ DEFAULT_SETTINGS={
     'night_start':'23:00',
     'night_end':'07:00',
     'quote_enabled':True,
-    'quote_source':'both',
+    'quote_source':'both',          # 旧版单值，只用于把老配置迁移成下面三个开关
+    'quote_src_motivation':True,
+    'quote_src_philosophy':True,
+    'quote_src_poetry':False,
     'quote_authors':'',
     # 待机画面按「显示什么」逐项勾选，默认日历/名言/待办都在，天气与室内环境也算常显示项。
     'standby_calendar':True,
@@ -57,7 +60,18 @@ DEFAULT_SETTINGS={
     'standby_weather':True,
     'standby_home':True,
 }
-BOOLEAN_SETTINGS={'news_wallstreetcn','news_eastmoney','news_xueqiu','news_yicai','standby_wifi','night_enabled','quote_enabled','standby_calendar','standby_quote','standby_agenda','standby_weather','standby_home'}
+BOOLEAN_SETTINGS={'news_wallstreetcn','news_eastmoney','news_xueqiu','news_yicai','standby_wifi','night_enabled','quote_enabled','quote_src_motivation','quote_src_philosophy','quote_src_poetry','standby_calendar','standby_quote','standby_agenda','standby_weather','standby_home'}
+QUOTE_SOURCE_KEYS=('quote_src_motivation','quote_src_philosophy','quote_src_poetry')
+# 旧版只有「内容」一个下拉，升级成三个开关时按原值铺开，别把诗词用户打回默认。
+QUOTE_SOURCE_LEGACY={'both':(1,1,0),'motivation':(1,0,0),'philosophy':(0,1,0),'poetry':(0,0,1)}
+
+
+def migrate_quote_sources(settings):
+    """老配置缺三个新键时，用旧的 quote_source 还原出开关状态；幂等，已有键就跳过。"""
+    if any(key in settings for key in QUOTE_SOURCE_KEYS): return settings
+    flags=QUOTE_SOURCE_LEGACY.get(str(settings.get('quote_source','both')),(1,1,0))
+    for key,on in zip(QUOTE_SOURCE_KEYS,flags): settings[key]=bool(on)
+    return settings
 # 四个首页槽位可放同一份模块清单：天气/待办/日程/面板类模块/留空。
 SLOT_CHOICES=('weather','home','todo','agenda','countdown','news','finance','general','rss','weibo','douyin','usage','photo','off')
 CHOICE_SETTINGS={
@@ -144,6 +158,7 @@ class Store:
             result['countdowns']=countdowns.normalize(result['countdowns'])
             settings=result.setdefault('settings',{})
             if not isinstance(settings,dict): raise ValueError('设置文件格式不正确。')
+            migrate_quote_sources(settings)
             for key,default in DEFAULT_SETTINGS.items():
                 settings[key]=setting_value(key,settings.get(key,default))
             return result

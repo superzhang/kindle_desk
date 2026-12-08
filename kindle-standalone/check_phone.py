@@ -168,28 +168,44 @@ def main():
     status, html = get(base, prefix + '/settings')
     page = html.decode('utf-8')
     import quotes
+    # 「内容」不再是单选下拉，而是三个来源各一个勾选框
+    assert 'name="quote_source"' not in page, '旧的「内容」下拉应已被来源勾选组替换'
+    assert 'name="quote_src_present"' in page, '缺少来源组提交标记'
+    for key, label, _name, _hint in quotes.SOURCES:
+        assert 'name="quote_src" value="%s"' % key in page, '缺少来源开关 %s' % label
+
     for key, name, _ in quotes.author_names():
         assert 'name="quote_authors" value="%s"' % key in page, '缺少哲学家 %s 的勾选框' % key
     assert 'name="quote_authors_present"' in page, '缺少多选提交标记'
 
+    # 勾上「哲学家 + 今日诗词」，励志短句取消
     status = submit_pairs([('action', 'settings'), ('quote_enabled', '1'),
-                           ('quote_source', 'philosophy'),
+                           ('quote_src_present', '1'),
+                           ('quote_src', 'quote_src_philosophy'), ('quote_src', 'quote_src_poetry'),
                            ('quote_authors_present', '1'),
                            ('quote_authors', 'laozi'), ('quote_authors', 'kant')])
     assert status == 200, status
     settings = state()['settings']
-    assert settings['quote_source'] == 'philosophy', settings['quote_source']
+    assert settings['quote_src_motivation'] is False, '没勾的励志短句应当关闭'
+    assert settings['quote_src_philosophy'] is True and settings['quote_src_poetry'] is True, settings
     assert settings['quote_authors'] == 'laozi,kant', settings['quote_authors']
     assert state()['city'] == '上海', '保存每日一句把城市冲掉了'
 
-    # 一个都不勾 => 存成空串 = 全部哲学家
+    # 一个来源都不勾 => 三个开关全关（渲染层按混合处理，不会空白）
+    status = submit_pairs([('action', 'settings'), ('quote_src_present', '1')])
+    assert status == 200, status
+    settings = state()['settings']
+    assert not any(settings[key] for key in ('quote_src_motivation', 'quote_src_philosophy', 'quote_src_poetry')), \
+        '一个都不勾应全部关闭，实际 %r' % settings
+
+    # 一个哲学家都不勾 => 存成空串 = 全部哲学家
     status = submit_pairs([('action', 'settings'), ('quote_enabled', '1'),
-                           ('quote_source', 'philosophy'),
+                           ('quote_src_present', '1'), ('quote_src', 'quote_src_philosophy'),
                            ('quote_authors_present', '1')])
     assert status == 200, status
     settings = state()['settings']
     assert settings['quote_authors'] == '', '取消全部勾选应存成空串，实际 %r' % settings['quote_authors']
-    print('10 每日一句：作者多选可存可清 OK')
+    print('10 每日一句：来源开关与作者多选都可存可清 OK')
 
     # 11. 清理
     submit(action='countdown_delete', id=identity)

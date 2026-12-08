@@ -157,7 +157,7 @@ def main():
     print('2 勾选组可存可清，全不勾也能保存 OK')
 
     # 3. 默认（显示日程）版式：还在画「今日及以后」，名言是一行小字挨着日期
-    image, record = render(config_with(quote_source='philosophy'))
+    image, record = render(config_with(quote_src_motivation=False, quote_src_philosophy=True))
     assert record.find('今日及以后'), '宽版应该画今日及以后'
     assert record.find('项'), '宽版应该画条数'
     quotes = [call for call in record.calls if call[2].startswith('——')]
@@ -165,7 +165,7 @@ def main():
     print('3 宽版仍画「今日及以后」，名言维持单行小字 OK')
 
     # 4. 紧凑版：不画日程区，名言换到居中的大字位置（x=300，顶端 110）
-    image, record = render(config_with(standby_agenda=False, quote_source='philosophy',
+    image, record = render(config_with(standby_agenda=False, quote_src_motivation=False, quote_src_philosophy=True,
                                        quote_authors='kongzi'))
     assert not record.find('今日及以后'), '紧凑版不该再画今日及以后'
     assert not record.find(' 项'), '紧凑版不该再画条数'
@@ -288,7 +288,7 @@ def main():
                          extra_state=ENV_STATE)
     finally:
         ui.quote_of_day = original
-    _, short = render(config_with(standby_agenda=False, quote_source='philosophy'), extra_state=ENV_STATE)
+    _, short = render(config_with(standby_agenda=False, quote_src_motivation=False, quote_src_philosophy=True), extra_state=ENV_STATE)
     assert not [rect for rect in record.rects if rect[2] - rect[0] == 77], '长句版不该再画日历格子'
     assert not [rect for rect in bare.rects if rect[2] - rect[0] == 77], '没有天气时长句版也不该画日历'
     drawn = sorted([call for call in record.calls if call[2] in poem and call[3] == 'mt'], key=lambda call: call[1])
@@ -315,14 +315,17 @@ def main():
     assert len(rows) == 2, '两条日程都要在，实际 %r' % rows
     assert max(rows) + 35 < 748, '无日历时日程不能压到页脚，实际 %r' % rows
 
+    # 这两组要验「作者行在不在」，所以钉死用哲学家来源：励志短句本来就没有作者。
     _, record = render(config_with(standby_calendar=False, standby_agenda=False, standby_quote=True,
-                                   standby_weather=False, standby_home=False))
+                                   standby_weather=False, standby_home=False,
+                                   quote_src_motivation=False, quote_src_philosophy=True))
     assert not [rect for rect in record.rects if rect[2] - rect[0] == 77], '关掉日历又关待办时不该有格子'
     assert not record.find('今日及以后'), '关掉待办后不该再有列表'
     assert [call for call in record.calls if call[2].startswith('——')], '只剩句子时作者行仍要在'
 
     _, record = render(config_with(standby_calendar=True, standby_agenda=True, standby_quote=False,
-                                   standby_weather=False, standby_home=False))
+                                   standby_weather=False, standby_home=False,
+                                   quote_src_motivation=False, quote_src_philosophy=True))
     assert [rect for rect in record.rects if rect[2] - rect[0] == 77], '关掉句子后日历该在'
     assert record.find('今日及以后'), '关掉句子后待办该在'
     assert not [call for call in record.calls if call[2].startswith('——')], '关掉句子后不该有作者行'

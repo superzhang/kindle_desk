@@ -4,7 +4,7 @@ from functools import lru_cache
 from bisect import bisect_right
 import math, calendar, os
 from PIL import Image,ImageDraw,ImageFont
-from quotes import quote_of_day
+from quotes import enabled_sources, quote_of_day
 import countdowns, homeassistant, layout
 ROOT=Path(__file__).resolve().parent
 FONT_ASSETS=Path(os.environ.get('KINDLE_PREFLIGHT_ASSETS',str(ROOT/'assets')))
@@ -596,12 +596,11 @@ def fit_text(draw, value, size, width, bold=False):
     return result[:low]+'…'
 
 def quote_setting(settings):
-    """(是否显示, 来源, 作者列表)。旧配置没有这几个键时按默认（开、混合、全部）来。"""
+    """(是否显示, 来源列表, 作者列表)。来源由手机端三个开关决定，勾几个就轮几个。"""
     settings=settings or {}
-    source=settings.get('quote_source','both')
-    if source not in ('both','motivation','philosophy','poetry'): source='both'
+    sources=enabled_sources(settings)
     selected=[part for part in str(settings.get('quote_authors') or '').split(',') if part]
-    return settings.get('quote_enabled',True) is not False,source,selected
+    return settings.get('quote_enabled',True) is not False,sources,selected
 
 def draw_quote_block(draw,text,author,cx,top,width,size=27,max_lines=2):
     """待机大幅名言：句子居中、最多两行，作者单独一行小字收尾。返回块底边 y。"""
@@ -777,6 +776,16 @@ def draw_standby_env(d,blocks,x0,x1,top,bottom,time_format='24'):
         if detail:
             d.text((bx,y0+detail_y_off),fit_text(d,detail,detail_size,width-4),
                    font=font(detail_size),fill=80,anchor='lt')
+
+def short_author(author):
+    """单行小字里只留作者姓名，砍掉书名号里的篇名。
+
+    「纳兰性德《木兰花·拟古决绝词柬友》」这种署名有二十来个字，
+    跟整首诗抢一行 540px 的宽度，句子会被压到 11 号还被截断。
+    """
+    if not author: return ''
+    cut=author.split('《')[0].strip()
+    return cut or author
 
 def draw_quote(draw,text,author,right,baseline,width,size=16,left=None,fill=70,author_fill=None):
     """一行「句子 ——作者」。作者永远完整，句子过长时先缩字再截断。"""
@@ -1684,7 +1693,7 @@ def render_screensaver(config,state,current=None,power_available=True):
         d.text((30,month_y),month_label,font=month_font,fill=0,anchor='lt')
         d.text((30,date_y),fit_text(d,date_label,15,385 if not home_line else 350),font=font(15),fill=70,anchor='lt')
         if home_line: d.text((570,77),fit_text(d,home_line,14,168),font=font(14),fill=75,anchor='rt')
-        if quote: draw_quote(d,quote,author,570,115,540,16,left=30)
+        if quote: draw_quote(d,quote,short_author(author),570,115,540,16,left=30)
         d.line((30,rule_y,570,rule_y),fill=0,width=2)
         grid_top=163; grid_bottom=163+len(weeks)*63
         if band_y0:
@@ -1726,6 +1735,9 @@ def render_screensaver(config,state,current=None,power_available=True):
             rows=max(1,len(weeks))
             grid_top=rule_y+40
             cell=min(80,max(46,round((736-grid_top)/rows)))
+            # 句子长的时候 rule_y 会往下走，格子撑到 46 的下限也可能顶出 736；
+            # 这里再夹一次，宁可格子小一像素，也不让最后一行压到页脚。
+            if grid_top+rows*cell>736: cell=max(30,(736-grid_top)//rows)
             # 格子被上限卡住时有余量，整块往下居中，免得底部堆一块死白。
             grid_top+=max(0,(736-grid_top-rows*cell)//2)
             if band_y0:
@@ -2036,7 +2048,7 @@ def render(config,state,current=None):
     if show_quote: quote,author=quote_of_day(current.date(),source,authors,festivals)
     if quote:
         quote_width=386 if batt_fresh else 540
-        draw_quote(d,quote,author,30+quote_width,38,quote_width,17,left=30,fill=0)
+        draw_quote(d,quote,short_author(author),30+quote_width,38,quote_width,17,left=30,fill=0)
     text(30,53,f'{current.month}月{current.day}日',42,True)
     if lunar_label: text(30,105,lunar_label,17,fill=75)
     labels=list(festivals)+([term] if term and term not in festivals else [])

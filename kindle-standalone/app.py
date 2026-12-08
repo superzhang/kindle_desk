@@ -6,7 +6,7 @@ from datetime import datetime,timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from renderer import ROOT, TZ, now, render, render_news_detail, render_event_detail, future_events, paginate, news_items, font, Image, ImageDraw
-from store import Store, Conflict, atomic_json, CHOICE_SETTINGS, initialize_data
+from store import Store, Conflict, atomic_json, CHOICE_SETTINGS, initialize_data, QUOTE_SOURCE_KEYS, QUOTE_SOURCE_LEGACY
 import pages
 import renderer as ui
 import native_input
@@ -649,8 +649,8 @@ class Application:
         if not self.standby.is_set(): self.redraw.set()
 
     def poetry_needed(self):
-        """只有把「内容」设成今日诗词时才去联网，别的配置一次请求都不发。"""
-        return self.preferences().get('quote_source')=='poetry'
+        """只有勾了「今日诗词」这一路才去联网，没勾的配置一次请求都不发。"""
+        return self.preferences().get('quote_src_poetry') is not False
 
     def refresh_poetry(self,force=False):
         """取当天的今日诗词；同一天已经取到就不再请求，force 给手机上的「换一句」用。"""
@@ -1030,7 +1030,7 @@ class Application:
         if slot_changed or any(before.get(k)!=after.get(k) for k in ('panel_module',)+news_keys): self.news_wake.set()
         if slot_changed or any(before.get(k)!=after.get(k) for k in ('panel_module','module_interval')+news_keys): self.module_wake.set()
         if slot_changed: self.home_wake.set()
-        if before.get('quote_source')!=after.get('quote_source'): self.poetry_wake.set()
+        if any(before.get(k)!=after.get(k) for k in QUOTE_SOURCE_KEYS): self.poetry_wake.set()
         if self.mode in ('module','news_history','news','module_picker'): self.requests.put('dashboard')
         self.redraw.set()
         if self.standby.is_set(): self.requests.put('standby_refresh')
@@ -2222,6 +2222,16 @@ class Application:
                         # 哲学家是多选复选框：勾选全空也要能存成「不限」，所以靠隐藏字段判断有没有提交这一组。
                         if 'quote_authors_present' in values:
                             updates['quote_authors']=','.join(parsed.get('quote_authors',[]))
+                        # 来源开关同理：一个都不勾也要能存下去（渲染层按混合处理）。
+                        if 'quote_src_present' in values:
+                            chosen=set(parsed.get('quote_src',[]))
+                            for key in QUOTE_SOURCE_KEYS:
+                                updates[key]='1' if key in chosen else '0'
+                        elif 'quote_source' in values:
+                            # 旧表单只提交一个「内容」下拉：按旧值铺开成三个开关，免得两套字段各自为政。
+                            flags=QUOTE_SOURCE_LEGACY.get(str(values['quote_source']),(1,1,0))
+                            for key,on in zip(QUOTE_SOURCE_KEYS,flags):
+                                updates[key]='1' if on else '0'
                         target='/settings'
                         if updates.get('sleep_display')=='photo' and not old['settings'].get('standby_photo'): raise ValueError('请先在图片库选一张待机图片。')
                     elif action=='photo_select':

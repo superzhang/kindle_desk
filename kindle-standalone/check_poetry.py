@@ -187,7 +187,7 @@ def main():
     (root / 'data').mkdir()
     store.atomic_json(root / 'data' / 'agenda.json',
                       dict(token='c' * 32, revision=0, city='北京', events=[], todos=[],
-                           settings=dict(store.DEFAULT_SETTINGS, quote_source='poetry')))
+                           settings=dict(store.DEFAULT_SETTINGS, quote_src_motivation=False, quote_src_philosophy=False, quote_src_poetry=True)))
     application_ = application.Application(root)
     before = STATE['hits']
     assert application_.refresh_poetry() is True, '首次应该真的去取'
@@ -214,12 +214,25 @@ def main():
     # 7. 待机画面：选诗词时画出诗句和作者，缓存过期时画内置
     poetry.save(poetry.cache_path(ROOT), dict(payload, date=TODAY_ISO))
     os.environ['KINDLE_DESK_DATA'] = str(ROOT / 'data')
-    config = dict(settings=dict(store.DEFAULT_SETTINGS, quote_source='poetry', standby_agenda=False),
+    config = dict(settings=dict(store.DEFAULT_SETTINGS, quote_src_motivation=False, quote_src_philosophy=False, quote_src_poetry=True, standby_agenda=False),
                   events=[], countdowns=[])
     image, record = render(config)
     assert image.size == (1072, 1436), image.size
     assert record.find('冰簟银床梦不成'), '待机应画出诗句：%r' % [c[2] for c in record.calls][:12]
     assert record.find('温庭筠《瑶瑟怨》'), '待机应带作者与出处'
+
+    # 宽版（上面还带今日日程）只有一行 540px：长诗配长署名时要把篇名让出去，
+    # 句子必须完整上屏，不能缩到 11 号还被截成省略号。
+    poetry.save(poetry.cache_path(ROOT), dict(payload, date=TODAY_ISO,
+               content='人生若只如初见，何事秋风悲画扇。等闲变却故人心，却道故人心易变。',
+               author='纳兰性德', origin='木兰花·拟古决绝词柬友'))
+    wide = dict(config, settings=dict(config['settings'], standby_agenda=True))
+    _, wide_record = render(wide)
+    assert not wide_record.find('…'), '宽版长诗被截断了：%r' % [c[2] for c in wide_record.calls][:12]
+    assert wide_record.find('纳兰性德'), '宽版该保留作者姓名'
+    assert not wide_record.find('拟古决绝词'), '一行放不下篇名，应只留姓名'
+
+    poetry.save(poetry.cache_path(ROOT), dict(payload, date=TODAY_ISO))
     poetry.save(poetry.cache_path(ROOT), dict(payload, date=YESTERDAY))
     _, record = render(config)
     assert not record.find('冰簟银床梦不成'), '过期缓存不该上屏'
@@ -237,7 +250,7 @@ def main():
     (root2 / 'data').mkdir()
     store.atomic_json(root2 / 'data' / 'agenda.json',
                       dict(token='c' * 32, revision=0, city='北京', events=[], todos=[],
-                           settings=dict(store.DEFAULT_SETTINGS, quote_source='poetry')))
+                           settings=dict(store.DEFAULT_SETTINGS, quote_src_motivation=False, quote_src_philosophy=False, quote_src_poetry=True)))
     app2 = application.Application(root2)
     app2.refresh_poetry()
     fresh = poetry.load(poetry.cache_path(root2))
@@ -253,7 +266,7 @@ def main():
     (root3 / 'data').mkdir()
     store.atomic_json(root3 / 'data' / 'agenda.json',
                       dict(token='c' * 32, revision=0, city='北京', events=[], todos=[],
-                           settings=dict(store.DEFAULT_SETTINGS, quote_source='poetry')))
+                           settings=dict(store.DEFAULT_SETTINGS, quote_src_motivation=False, quote_src_philosophy=False, quote_src_poetry=True)))
     app3 = application.Application(root3)
     app3.refresh_poetry()
     assert STATE['hits'] == 3, '最多试三次，实际 %d' % STATE['hits']
@@ -266,7 +279,7 @@ def main():
     (root4 / 'data').mkdir()
     store.atomic_json(root4 / 'data' / 'agenda.json',
                       dict(token='c' * 32, revision=0, city='北京', events=[], todos=[],
-                           settings=dict(store.DEFAULT_SETTINGS, quote_source='poetry')))
+                           settings=dict(store.DEFAULT_SETTINGS, quote_src_motivation=False, quote_src_philosophy=False, quote_src_poetry=True)))
     app4 = application.Application(root4)
     app4.refresh_poetry()
     assert poetry.load(poetry.cache_path(root4))['content'] == '其一悼亡', '限流中断时要留住已拿到的'

@@ -1,14 +1,26 @@
-"""每日一句励志语。
+"""每日一句：励志短句、哲学家、今日诗词三个来源。
 
-同一天里始终显示同一句（按本地日期取），过零点自动换句，不需要联网。
+三个来源各有一个开关，勾几个就轮着来：第 N 天用第 N % 来源数 那个来源，
+每个来源内部再按天取句。同一天里始终同一句，过零点才换。
 
 自定义：在设备的 kindle-standalone/data/quotes.txt 里一行写一句，
-文件存在且非空时，只用这份自定义列表；删掉文件就回到内置列表。
+文件存在且非空时，励志短句这一路只用这份自定义列表；删掉文件就回到内置列表。
 """
 from datetime import date
 from pathlib import Path
 import os
 import random
+
+# 来源开关：(设置键, 界面标签, 内部代号, 一句话说明)。顺序即轮换顺序。
+SOURCES = (
+    ('quote_src_motivation', '励志短句', 'motivation', '内置短句，可用 quotes.txt 换成自己的'),
+    ('quote_src_philosophy', '哲学家', 'philosophy', '从下面勾选的哲学家里取'),
+    ('quote_src_poetry', '今日诗词', 'poetry', '每天联网取一条，离线时用缓存'),
+)
+SOURCE_KEYS = tuple(row[0] for row in SOURCES)
+SOURCE_NAMES = tuple(row[2] for row in SOURCES)
+# 老配置没有这三个键时（只有一个 quote_source）按混合来源算，与旧版 both 一致。
+FALLBACK_SOURCES = ('motivation', 'philosophy')
 
 # 内置语句，控制在 18 字以内，保证首页顶部一行放得下。
 BUILTIN = (
@@ -299,29 +311,69 @@ def pool(source='both', selected=(), custom=None):
     return merged
 
 
+def enabled_sources(settings):
+    """手机端勾了哪些来源，按 SOURCES 顺序返回内部代号。
+
+    三个键全缺（老配置）按混合来源处理；一个都不勾也按混合处理——
+    要彻底不显示句子，用上面那个「显示」总开关，别让用户猜空勾是什么意思。
+    """
+    settings = settings or {}
+    if not any(key in settings for key in SOURCE_KEYS):
+        return list(FALLBACK_SOURCES)
+    defaults = dict.fromkeys(SOURCE_KEYS, True)
+    defaults['quote_src_poetry'] = False
+    return [name for key, _label, name, _hint in SOURCES if settings.get(key, defaults[key]) is not False] \
+        or list(FALLBACK_SOURCES)
+
+
+def _source_order(source):
+    """把旧的单值 source（'both'/'philosophy'/…）和新的来源列表统一成有序列表。"""
+    if isinstance(source, (list, tuple, set)):
+        order = [name for name in SOURCE_NAMES if name in source]
+    elif source == 'both' or source is None:
+        order = list(FALLBACK_SOURCES)
+    elif source in SOURCE_NAMES:
+        order = [source]
+    else:
+        order = list(FALLBACK_SOURCES)
+    return order or list(FALLBACK_SOURCES)
+
+
 def quote_of_day(day=None, source='both', selected=(), festivals=()):
-    """当天的一句，返回 (句子, 作者)。同一天恒定，换天换句；节日只在用内置励志语时生效。"""
+    """当天的一句，返回 (句子, 作者)。
+
+    source 既接受单个来源字符串（兼容旧调用），也接受来源列表（手机端勾选）。
+    多个来源按天轮换，不是一个池子里混抽——诗词每天更新，混进几百条的池子里
+    就几乎轮不到它了。当天没取到诗词时它先退出轮换，屏上不会空着。
+    """
     day = day or date.today()
-    if source == 'poetry':
+    order = _source_order(source)
+    usable = [name for name in order if name != 'poetry' or poetry_quote(day)]
+    if not usable:
+        # 只勾了诗词又没缓存：退回哲学家——有出处的句子更像「一句诗」，
+        # 也比随手一句励志语更经得起天天看。
+        order = list(FALLBACK_SOURCES)
+        usable = ['philosophy']
+    picked = usable[day.toordinal() % len(usable)]
+    if picked == 'poetry':
         hit = poetry_quote(day)
         if hit: return hit
-        # 还没取到当天的诗词（首日、离线、接口挂了）就先按混合来源给一句，别留空。
-        source = 'both'
+        picked = next(name for name in usable if name != 'poetry')
     custom = custom_quotes()
-    if source in ('both', 'motivation') and not custom:
+    if picked == 'motivation' and not custom:
         for name in festivals or ():
-            picked = FESTIVAL_QUOTES.get(name)
-            if picked:
-                return picked, ''
-    items = pool(source, selected, custom) or [(line, '') for line in (custom or BUILTIN)]
-    key = (day.toordinal(), source, tuple(selected), len(items), items[0][0], items[-1][0])
+            chosen = FESTIVAL_QUOTES.get(name)
+            if chosen:
+                return chosen, ''
+    items = pool(picked, selected, custom) or [(line, '') for line in (custom or BUILTIN)]
+    key = (day.toordinal(), tuple(order), picked, tuple(selected), len(items), items[0][0], items[-1][0])
     if _CACHE['key'] == key:
         return _CACHE['value']
-    order = list(items)
-    random.Random(len(order) * 7919).shuffle(order)
-    picked = order[day.toordinal() % len(order)]
-    _CACHE.update(key=key, value=picked)
-    return picked
+    order_items = list(items)
+    random.Random(len(order_items) * 7919).shuffle(order_items)
+    chosen = order_items[day.toordinal() % len(order_items)]
+    _CACHE.update(key=key, value=chosen)
+    return chosen
 
 
 def daily_quote(day=None, festivals=()):
