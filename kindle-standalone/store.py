@@ -1,5 +1,5 @@
 """Shared, versioned agenda storage for Kindle, browsers and USB editing."""
-import copy, json, os, secrets, threading
+import copy, errno, json, os, secrets, threading, time
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
@@ -7,8 +7,15 @@ import countdowns
 import quotes
 from contextlib import contextmanager
 
+# 另一个入口持锁时最多等这么久。以前是无超时 flock，电脑端编辑器或另一份看板
+# 拿着锁不放，change() 就会一直挂着——它在主循环里，等于又一次「点什么都没反应」。
+LOCK_TIMEOUT=5.0
+
+class Busy(OSError):
+    """数据文件正被另一个进程占用，本次写入放弃。"""
+
 @contextmanager
-def disk_lock(path):
+def disk_lock(path,timeout=LOCK_TIMEOUT):
     with Path(path).open('a+b') as handle:
         if os.name=='nt':
             import msvcrt
@@ -17,7 +24,16 @@ def disk_lock(path):
             msvcrt.locking(handle.fileno(),msvcrt.LK_LOCK,1)
         else:
             import fcntl
-            fcntl.flock(handle.fileno(),fcntl.LOCK_EX)
+            deadline=time.monotonic()+max(0.0,timeout)
+            while True:
+                try:
+                    fcntl.flock(handle.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
+                    break
+                except OSError as error:
+                    if error.errno not in (errno.EACCES,errno.EAGAIN): raise
+                    if time.monotonic()>=deadline:
+                        raise Busy(errno.EBUSY,'数据文件正被另一个程序占用，请稍后重试。')
+                    time.sleep(0.05)
         try: yield
         finally:
             if os.name=='nt':
@@ -149,9 +165,10 @@ def atomic_json(path, value):
             except OSError: pass
 
 class Store:
-    def __init__(self,path):
+    def __init__(self,path,lock_timeout=LOCK_TIMEOUT):
         self.path=Path(path)
         self.lock=threading.RLock()
+        self.lock_timeout=lock_timeout
 
     def read(self):
         with self.lock:
@@ -171,7 +188,7 @@ class Store:
             return result
 
     def change(self,revision,action,data):
-        with self.lock, disk_lock(self.path.with_suffix('.lock')):
+        with self.lock, disk_lock(self.path.with_suffix('.lock'),self.lock_timeout):
             value=self.read()
             if int(revision)!=value['revision']:
                 raise Conflict('内容已在另一入口更新，请重新打开页面后再修改。')
@@ -258,7 +275,8 @@ def initialize_data(path):
     """First boot only: each installation gets its own random pairing credential."""
     path=Path(path)
     path.parent.mkdir(parents=True,exist_ok=True)
-    with disk_lock(path.with_suffix('.lock')):
+    # 开机自检比写入更值得等：给多一份耐心，仍然有上限，不会永远挂着。
+    with disk_lock(path.with_suffix('.lock'),30.0):
         if path.exists():
             value=Store(path).read()
             if not isinstance(value.get('token'),str) or len(value['token'])<32:

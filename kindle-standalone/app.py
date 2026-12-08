@@ -472,6 +472,7 @@ class Application:
         self.standby_moment=None
         self.night_standby=False
         self.night_snooze_until=0
+        self.night_defer_until=0
         self.standby_restore_wifi=False
         self.power=None
         self.power_available=False
@@ -1248,6 +1249,7 @@ class Application:
             self.night_standby=False
             self.rtc_alarm(None)
             self.night_snooze_until=time.monotonic()+600
+            self.night_defer_until=0
             LOG.info('NIGHT_SNOOZE')
         if self.system_sleeping and not system and self.power and not self.power.wake():
             LOG.warning('POWER_WAKE_REQUEST_FAILED; restoring dashboard after user input')
@@ -1309,11 +1311,14 @@ class Application:
         """夜间自动熄屏、到点自动回看板。suspend 由现有电源通路负责，这里只定时点。"""
         window=self.night_window()
         if not window:
+            self.night_snooze_until=0; self.night_defer_until=0
             if self.night_standby:
                 self.night_standby=False; self.rtc_alarm(None)
             return
+        night=self.in_night()
+        if not night: self.night_snooze_until=0; self.night_defer_until=0
         if self.standby.is_set():
-            if self.night_standby and not self.in_night():
+            if self.night_standby and not night:
                 self.night_standby=False
                 self.rtc_alarm(None)
                 LOG.info('NIGHT_WAKE')
@@ -1323,9 +1328,18 @@ class Application:
                     except Exception: LOG.warning('Night wake request failed')
                 self.leave_standby()
             return
+        if not night: return
         if self.updating or self.mode not in ('dashboard','pomodoro'): return
-        if not self.in_night() or time.monotonic()<self.night_snooze_until: return
+        # 被叫醒过就等真的闲下来再熄；到点时刚碰过屏幕只顺延一分钟，不改就寝时间。
+        snoozed=self.night_snooze_until>0
+        if time.monotonic()<max(self.night_snooze_until,self.night_defer_until): return
         if self.pomodoro.view()['state']=='running': return
+        minutes=self.preferences().get('idle_minutes',15) or 15
+        grace=minutes*60 if snoozed else 60
+        idle=time.monotonic()-self.last_activity
+        if idle<grace:
+            self.night_defer_until=time.monotonic()+min(grace-idle,60.0)
+            return
         moment=now()
         alarm=moment.replace(hour=window[1].hour,minute=window[1].minute,second=0,microsecond=0)
         if alarm<=moment: alarm+=timedelta(days=1)
