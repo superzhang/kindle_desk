@@ -447,6 +447,12 @@ class Pomodoro:
 
 
 class Application:
+    # 会自己重绘的界面。漏掉一个的后果不是“少画一屏”，而是屏幕停在上一屏、
+    # 触摸却已按新界面解释——看起来就是“点哪都没反应”（室内环境漏过一次）。
+    RENDER_MODES=('dashboard','pair','news','news_history','pomodoro','event',
+                  'weather','home','todos','agenda','countdowns','calendar','form',
+                  'settings','wifi','screensaver','module','module_picker','photo_picker')
+
     def __init__(self,root=ROOT,native=False):
         self.root=Path(root)
         self.data=self.root/'data'
@@ -2056,8 +2062,7 @@ class Application:
                 next_night_check=time.monotonic()+5
             moment=now()
             stamp=self.display_stamp(moment)
-            modes=('dashboard','pair','news','news_history','pomodoro','event','weather','todos','agenda','countdowns','calendar','form','settings','wifi','screensaver','module','module_picker','photo_picker')
-            if self.mode in modes and (stamp!=previous_minute or self.redraw.is_set()):
+            if self.mode in self.RENDER_MODES and (stamp!=previous_minute or self.redraw.is_set()):
                 try:
                     self.drawing=True
                     self.redraw.clear()
