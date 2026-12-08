@@ -121,7 +121,7 @@ def main():
     def submit(**values):
         payload = dict(csrf=csrf, revision=str(application_.store.read()['revision']))
         payload.update(values)
-        body = urllib.parse.urlencode(payload).encode()
+        body = urllib.parse.urlencode(payload, doseq=True).encode()
         request = urllib.request.Request(base + prefix + '/manage-action', data=body, method='POST')
         request.add_header('Content-Type', 'application/x-www-form-urlencoded')
         opener = urllib.request.build_opener(urllib.request.HTTPRedirectHandler())
@@ -131,21 +131,30 @@ def main():
         except urllib.error.HTTPError as error:
             return error.code
 
-    # 1. 手机设置页出现「待机下方日程」，并且默认显示（老配置没有这个键也得是显示）
+    # 1. 手机设置页出现待机显示项的勾选组，默认五项全开
     status, html = get_page(prefix + '/settings')
     assert status == 200, status
-    assert 'name="standby_agenda"' in html, '设置页缺少待机日程开关'
-    assert '只留日历和名言' in html, '开关文案没跟上'
-    assert application_.store.read()['settings']['standby_agenda'] is True, '默认应该显示日程'
-    print('1 设置页出现「待机下方日程」开关 OK')
+    assert 'name="standby_shown"' in html, '设置页缺少待机显示项勾选组'
+    for label in ('日历', '每日一句', '今日及以后', '天气', '室内环境'):
+        assert label in html, '勾选项缺少「%s」' % label
+    defaults = application_.store.read()['settings']
+    for key in ('standby_calendar', 'standby_quote', 'standby_agenda', 'standby_weather', 'standby_home'):
+        assert defaults[key] is True, '默认应勾选 %s，实际 %r' % (key, defaults[key])
+    print('1 设置页出现待机显示勾选组，默认五项全开 OK')
 
-    # 2. 能关能开，非法值拒绝
-    assert submit(action='settings', standby_agenda='0') == 200
-    assert application_.store.read()['settings']['standby_agenda'] is False, '关不掉'
-    assert submit(action='settings', standby_agenda='1') == 200
-    assert application_.store.read()['settings']['standby_agenda'] is True, '开不回来'
-    assert submit(action='settings', standby_agenda='也许') == 400, '非法值应该被拒绝'
-    print('2 开关可存可清，非法值被拒 OK')
+    # 2. 勾选组能存能清：只勾两项时其余必须关闭；一个都不勾也要能存成「全不显示」
+    assert submit(action='settings', standby_shown_present='1',
+                  standby_shown=['calendar', 'quote']) == 200
+    saved = application_.store.read()['settings']
+    assert saved['standby_calendar'] is True and saved['standby_quote'] is True, '勾了的没存上'
+    assert saved['standby_agenda'] is False and saved['standby_weather'] is False and saved['standby_home'] is False, '没勾的应当关闭'
+    assert submit(action='settings', standby_shown_present='1') == 200
+    cleared = application_.store.read()['settings']
+    assert not any(cleared[key] for key in ('standby_calendar', 'standby_quote', 'standby_agenda', 'standby_weather', 'standby_home')), '一个都不勾应全部关闭'
+    # 恢复全开，后面的版式测试按默认组合走
+    assert submit(action='settings', standby_shown_present='1',
+                  standby_shown=['calendar', 'quote', 'agenda', 'weather', 'home']) == 200
+    print('2 勾选组可存可清，全不勾也能保存 OK')
 
     # 3. 默认（显示日程）版式：还在画「今日及以后」，名言是一行小字挨着日期
     image, record = render(config_with(quote_source='philosophy'))
@@ -187,11 +196,11 @@ def main():
             assert min(rect[1] for rect in cells) >= 150, '%d 月 mode=%s 网格顶到了头部' % (month, mode)
     print('6 全年 12 个月 × 两种版式出帧 OK')
 
-    # 7. 环境带：天气 + 室内各一块，都带采样时刻；默认不显示
-    config = config_with(standby_agenda=False)
+    # 7. 环境带：天气 + 室内各一块，都带采样时刻；开关默认打开，但没有数据时不能画空带
+    config = config_with(standby_agenda=False, standby_weather=True, standby_home=True)
     image, record = render(config)
-    assert not record.find('室内'), '默认不该显示室内环境'
-    assert not record.find('更新'), '默认不该显示环境带时间戳'
+    assert not record.find('室内'), '没有传感器数据时不该显示室内环境'
+    assert not record.find('更新'), '没有数据时不该显示环境带时间戳'
 
     _, record = render(config_with(standby_agenda=False, standby_weather=True, standby_home=True),
                        extra_state=ENV_STATE)
@@ -204,9 +213,11 @@ def main():
     print('7 环境带默认关闭，开启后左今天右明天、室内挪到日期行 OK')
 
     # 8. 只开天气或只开室内，另一块不能偷偷冒出来
-    _, record = render(config_with(standby_agenda=False, standby_weather=True), extra_state=ENV_STATE)
+    _, record = render(config_with(standby_agenda=False, standby_weather=True, standby_home=False),
+                       extra_state=ENV_STATE)
     assert record.find('多云') and not record.find('室内'), '只开天气时不该出现室内'
-    _, record = render(config_with(standby_agenda=False, standby_home=True), extra_state=ENV_STATE)
+    _, record = render(config_with(standby_agenda=False, standby_weather=False, standby_home=True),
+                       extra_state=ENV_STATE)
     assert record.find('室内') and not record.find('多云'), '只开室内时不该出现天气带'
     cells = [rect for rect in record.rects if rect[2] - rect[0] == 77]
     assert max(rect[3] for rect in cells) == 736, '只有室内单行时不该压缩日历'
@@ -273,7 +284,8 @@ def main():
     try:
         _, record = render(config_with(standby_agenda=False, standby_weather=True, standby_home=True),
                            extra_state=ENV_STATE)
-        _, bare = render(config_with(standby_agenda=False), extra_state=ENV_STATE)
+        _, bare = render(config_with(standby_agenda=False, standby_weather=False, standby_home=False),
+                         extra_state=ENV_STATE)
     finally:
         ui.quote_of_day = original
     _, short = render(config_with(standby_agenda=False, quote_source='philosophy'), extra_state=ENV_STATE)
@@ -292,6 +304,34 @@ def main():
     # 短句（两行以内）仍要保留日历，别把好用的月份视图一并砍了
     assert [rect for rect in short.rects if rect[2] - rect[0] == 77], '两行以内的名言仍应保留日历'
     print('13 长句自动改为整句居中原样显示、日历让位，短句仍留日历 OK（%d 行）' % len(drawn))
+
+    # 14. 日历/待办/句子任意组合：关哪块就少哪块，剩下的重新排版且不越界
+    _, record = render(config_with(standby_calendar=False, standby_agenda=True, standby_quote=True,
+                                   standby_weather=False, standby_home=False))
+    assert not [rect for rect in record.rects if rect[2] - rect[0] == 77], '关掉日历后不该再画格子'
+    assert record.find('今日及以后'), '关掉日历但留着待办时应画日程'
+    assert not record.find('2026年12月'), '没有日历时不该再画月名'
+    rows = sorted(call[1] for call in record.calls if call[2] in ('产品评审会', '和小林吃饭'))
+    assert len(rows) == 2, '两条日程都要在，实际 %r' % rows
+    assert max(rows) + 35 < 748, '无日历时日程不能压到页脚，实际 %r' % rows
+
+    _, record = render(config_with(standby_calendar=False, standby_agenda=False, standby_quote=True,
+                                   standby_weather=False, standby_home=False))
+    assert not [rect for rect in record.rects if rect[2] - rect[0] == 77], '关掉日历又关待办时不该有格子'
+    assert not record.find('今日及以后'), '关掉待办后不该再有列表'
+    assert [call for call in record.calls if call[2].startswith('——')], '只剩句子时作者行仍要在'
+
+    _, record = render(config_with(standby_calendar=True, standby_agenda=True, standby_quote=False,
+                                   standby_weather=False, standby_home=False))
+    assert [rect for rect in record.rects if rect[2] - rect[0] == 77], '关掉句子后日历该在'
+    assert record.find('今日及以后'), '关掉句子后待办该在'
+    assert not [call for call in record.calls if call[2].startswith('——')], '关掉句子后不该有作者行'
+
+    image, record = render(config_with(standby_calendar=False, standby_agenda=False, standby_quote=False,
+                                       standby_weather=False, standby_home=False))
+    assert image.size == (1072, 1436), image.size
+    assert record.find('省电待机'), '五项全关时页脚应退回省电待机'
+    print('14 日历/待办/句子可任意组合，不重叠不越界 OK')
 
     server.shutdown()
     print('OK 全部通过')

@@ -1482,7 +1482,13 @@ def render_settings(config,state,wifi_status=None,power_available=True,page='con
     if page=='display':
         row(0,'时间格式',str(settings.get('time_format','24'))+' 小时')
         row(1,'全刷频率',f"每 {settings.get('full_refresh',10)} 次变化")
-        row(2,'待机画面','全屏图片' if settings.get('sleep_display')=='photo' else '日历与日程')
+        if settings.get('sleep_display')=='photo':
+            standby_label='全屏图片'
+        else:
+            names=[label for key,label in (('standby_calendar','日历'),('standby_quote','句子'),('standby_agenda','待办'),('standby_weather','天气'),('standby_home','室内'))
+                   if settings.get(key,True) is not False]
+            standby_label='全部显示' if len(names)==5 else ('仅日期' if not names else '+'.join(names))
+        row(2,'待机画面',standby_label)
         row(3,'待机图片',photo_name('standby_photo'))
         idle=settings.get('idle_minutes',15)
         row(4,'自动待机','关闭' if idle==0 else f'{idle} 分钟')
@@ -1603,6 +1609,27 @@ def render_wifi(status,networks,busy=False,message=''):
 # 宽版（有日程）有天气带时，日历最多长到这里，再往下要留给「今日及以后」和两条日程。
 AGENDA_GRID_LIMIT=606
 
+def draw_standby_agenda(draw,events,current,head_y,limit,time_format='24'):
+    """待机屏的「今日及以后」列表。limit 由调用方按剩余高度算，避免压到页脚。"""
+    upcoming=[entry for entry in events if entry['date']>=current.date().isoformat()]
+    draw.text((30,head_y),'今日及以后',font=font(20,True),fill=0,anchor='lt')
+    draw.text((570,head_y+3),str(len(upcoming))+' 项',font=font(15),fill=85,anchor='rt')
+    if not upcoming:
+        draw.text((300,head_y+91),'暂无安排，享受今天',font=font(24),fill=85,anchor='mm')
+        return head_y+130
+    shown=upcoming[:max(1,limit)]
+    for i,entry in enumerate(shown):
+        y=head_y+39+i*47
+        when=datetime.strptime(entry['date'],'%Y-%m-%d')
+        day_label='今天' if when.date()==current.date() else f'{when.month}/{when.day}'
+        draw.text((30,y),day_label,font=font(18,True),fill=0,anchor='lt')
+        clock=event_time(entry.get('time'),time_format) if entry.get('time') else '全天'
+        draw.text((105,y+2),clock,font=font(15,True,True),fill=60,anchor='lt')
+        title=' '.join(str(entry.get('title','')).split())
+        draw.text((215,y),fit_text(draw,title,19,355,True),font=font(19,True),fill=0,anchor='lt')
+        draw.line((30,y+35,570,y+35),fill=210,width=1)
+    return head_y+39+len(shown)*47
+
 def render_screensaver(config,state,current=None,power_available=True):
     current=current or now()
     settings=config.get('settings') or {}
@@ -1612,11 +1639,15 @@ def render_screensaver(config,state,current=None,power_available=True):
     # 每日一句独占一行，放在日期与日历之间；哲学家名言带作者，励志语不带。
     # 关掉这一句时头部整体下移一点，别在日期与横线之间留出一块空档。
     # 关掉「今日及以后」以后改成大字版：名言居中放大，日历吃掉腾出来的空间。
-    show_quote,source,authors=quote_setting(settings)
+    quote_on,source,authors=quote_setting(settings)
+    # 待机屏可以单独关掉这一句；看板顶部仍然只看「每日一句」的全局开关。
+    quote_on=quote_on and settings.get('standby_quote',True) is not False
     quote,author=('','')
-    if show_quote: quote,author=quote_of_day(current.date(),source,authors,festivals)
+    if quote_on: quote,author=quote_of_day(current.date(),source,authors,festivals)
+    show_calendar=settings.get('standby_calendar',True) is not False
     show_agenda=settings.get('standby_agenda',True) is not False
     solo=False   # 紧凑版整句独占、日历让位的版式，页脚文案跟着换
+    agenda_head=None; agenda_limit=3   # 版式分支决定「今日及以后」从哪里开始、最多几条
     # 天气/室内环境可选塞在日历下面一条带子里。待机期间不联网，所以两行都带采样时刻。
     env_blocks=standby_weather_blocks(state,current,time_format) if settings.get('standby_weather') is True else []
     home_line=standby_home_line(state) if settings.get('standby_home') is True else ''
@@ -1646,7 +1677,7 @@ def render_screensaver(config,state,current=None,power_available=True):
     by_day={}
     for entry in events: by_day.setdefault(entry['date'],[]).append(entry)
     weeks=month_days(current.year,current.month)
-    if show_agenda:
+    if show_calendar and show_agenda:
         month_y=27 if quote else 34
         date_y=74 if quote else 86
         rule_y=127 if quote else 117
@@ -1667,7 +1698,9 @@ def render_screensaver(config,state,current=None,power_available=True):
             grid_bottom=grid_top+rows*cell
         draw_month_grid(d,current,by_day,weeks,grid_top,grid_bottom,
                         (grid_top-27) if band_y0 else (136 if quote else 130))
-    else:
+        agenda_head=grid_bottom+14 if band_y0 else 559
+        agenda_limit=2 if band_y0 else 3
+    elif show_calendar:
         # 末尾整周都是空的月份（比如 12 月只有 5 周）先把空行砍掉，格子才能撑满。
         weeks=list(weeks)
         while len(weeks)>1 and not any(weeks[-1]): weeks.pop()
@@ -1700,28 +1733,35 @@ def render_screensaver(config,state,current=None,power_available=True):
                                 grid_top-28,18,22,12,0.667,1,67)
             else:
                 draw_month_grid(d,current,by_day,weeks,rule_y+40,736,rule_y+12,20,24,14,0.58,2,71)
+    else:
+        # 日历关掉：日期行下直接放天气带，句子最多三行，剩下的高度留给「今日及以后」。
+        # 月名也一并省掉，没有格子时它只会白占一行。
+        date_y=74 if quote else 86
+        d.text((30,date_y),fit_text(d,date_label,17,400 if not home_line else 356),font=font(17),fill=70,anchor='lt')
+        if home_line: d.text((570,date_y+3),fit_text(d,home_line,14,168),font=font(14),fill=75,anchor='rt')
+        band_top=104 if band_y0 else None
+        if band_top is not None:
+            draw_standby_env(d,env_blocks,30,570,band_top,band_top+118,time_format)
+        under_band=band_top+118+16 if band_top is not None else None
+        if show_agenda:
+            quote_top=under_band if under_band is not None else 116
+            block_bottom=draw_quote_block(d,quote,author,300,quote_top,540,30,3) if quote else quote_top
+            rule_y=block_bottom+18 if quote else block_bottom
+            d.line((30,rule_y,570,rule_y),fill=0,width=2)
+            agenda_head=rule_y+30
+            agenda_limit=max(1,min(9,(748-agenda_head-39)//47))
+        else:
+            solo=True
+            if under_band is None: d.line((30,106,570,106),fill=0,width=2)
+            draw_quote_full(d,quote,author,300,under_band or 132,738,540)
     if show_agenda:
-        head_y=grid_bottom+14 if band_y0 else 559
-        d.text((30,head_y),'今日及以后',font=font(20,True),fill=0,anchor='lt')
-        upcoming=[entry for entry in events if entry['date']>=current.date().isoformat()]
-        d.text((570,head_y+3),str(len(upcoming))+' 项',font=font(15),fill=85,anchor='rt')
-        if not upcoming:
-            d.text((300,head_y+91),'暂无安排，享受今天',font=font(24),fill=85,anchor='mm')
-        for i,entry in enumerate(upcoming[:(2 if band_y0 else 3)]):
-            y=head_y+39+i*47
-            when=datetime.strptime(entry['date'],'%Y-%m-%d')
-            day_label='今天' if when.date()==current.date() else f'{when.month}/{when.day}'
-            d.text((30,y),day_label,font=font(18,True),fill=0,anchor='lt')
-            clock=event_time(entry.get('time'),time_format) if entry.get('time') else '全天'
-            d.text((105,y+2),clock,font=font(15,True,True),fill=60,anchor='lt')
-            title=' '.join(str(entry.get('title','')).split())
-            d.text((215,y),fit_text(d,title,19,355,True),font=font(19,True),fill=0,anchor='lt')
-            d.line((30,y+35,570,y+35),fill=210,width=1)
+        head=agenda_head if agenda_head is not None else 559
+        draw_standby_agenda(d,events,current,head,agenda_limit,time_format)
         if not band_y0: d.line((30,748,570,748),fill=0,width=1)
     hint=('电源键唤醒 · 电量为入眠时记录' if state.get('system_sleep') else
           '电源键 / 轻触返回' if power_available else '轻触屏幕返回看板')
     nearest=countdowns.ordered(config.get('countdowns'),current.date())[:1]
-    footer=('距 '+fit_text(d,nearest[0]['title'],14,250)+' · '+countdowns.label(nearest[0]['days'])) if nearest else ('省电待机' if solo else '省电日历')
+    footer=('距 '+fit_text(d,nearest[0]['title'],14,250)+' · '+countdowns.label(nearest[0]['days'])) if nearest else ('省电日历' if show_calendar and not solo else '省电待机')
     d.text((30,765),footer,font=font(15),fill=75,anchor='lt')
     d.text((570,765),hint,font=font(15),fill=75,anchor='rt')
     return image

@@ -195,7 +195,14 @@ def settings_page(app,prefix,message=''):
     body='<div class="intro"><div class="eyebrow">A QUIETER DESK</div><h1>面板设置</h1><p class="muted">每张卡片单独保存，改哪块点哪块，不用滑到底部。</p></div>'
     inner='<h2>天气与时间</h2>'+field('city','天气城市 · 留空按网络定位',config.get('city',''),extra='maxlength="80" placeholder="自动定位"')+select('time_format','时间格式',settings['time_format'],[('24','24 小时'),('12','12 小时')])+select('weather_interval','天气更新',settings['weather_interval'],[(15,'每 15 分钟'),(30,'每 30 分钟'),(60,'每小时')])
     body+=setting_card(app,prefix,config,inner,'保存时间设置')
-    inner='<h2>墨水屏与待机</h2>'+select('full_refresh','消除残影 · 完整刷新',settings['full_refresh'],[(5,'每 5 次变化'),(10,'每 10 次变化'),(20,'每 20 次变化'),(50,'每 50 次变化')])+select('idle_minutes','无操作自动待机',settings['idle_minutes'],[(0,'关闭自动待机'),(5,'5 分钟'),(15,'15 分钟'),(30,'30 分钟'),(60,'60 分钟')])+select('standby_wifi','待机时 Wi-Fi',int(settings['standby_wifi']),[(1,'关闭，唤醒时恢复'),(0,'保持当前设置')])+select('sleep_display','待机画面',settings['sleep_display'],[('calendar','大日历与日程'),('photo','选中的图片')])+select('standby_agenda','待机下方日程',int(settings['standby_agenda']),[(1,'显示今日及以后'),(0,'不显示，只留日历和名言')])+select('standby_weather','待机显示天气',int(settings['standby_weather']),[(1,'显示'),(0,'不显示')])+select('standby_home','待机显示室内环境',int(settings['standby_home']),[(1,'显示'),(0,'不显示')])+'<p class="muted">番茄钟计时中保持唤醒。系统深度休眠期间画面静止，按电源键唤醒后更新。名言长过两行时（今日诗词常是整首），日历会让位给整句，一个字都不截。</p><a href="'+prefix+'/photos">选择待机图片</a>'
+    shown_rows=(('calendar','日历','整月格子，今天加重'),('quote','每日一句','顶部那句名言或今日诗词'),('agenda','今日及以后','待办里的日程列表'),('weather','天气','今明两天与当前温度'),('home','室内环境','温湿度、PM2.5 等传感器'))
+    picks=''
+    for key,name,hint in shown_rows:
+        checked=' checked' if settings['standby_'+key] is True else ''
+        picks+='<label><input type="checkbox" name="standby_shown" value="'+key+'"'+checked+'><span>'+e(name)+'<small>'+e(hint)+'</small></span></label>'
+    inner='<h2>墨水屏与待机</h2>'+select('full_refresh','消除残影 · 完整刷新',settings['full_refresh'],[(5,'每 5 次变化'),(10,'每 10 次变化'),(20,'每 20 次变化'),(50,'每 50 次变化')])+select('idle_minutes','无操作自动待机',settings['idle_minutes'],[(0,'关闭自动待机'),(5,'5 分钟'),(15,'15 分钟'),(30,'30 分钟'),(60,'60 分钟')])+select('standby_wifi','待机时 Wi-Fi',int(settings['standby_wifi']),[(1,'关闭，唤醒时恢复'),(0,'保持当前设置')])+select('sleep_display','待机画面',settings['sleep_display'],[('calendar','日历版式 · 按下面勾选绘制'),('photo','选中的图片')])
+    inner+='<label style="margin-top:16px">待机屏上显示 · 勾选即显示</label><input type="hidden" name="standby_shown_present" value="1"><div class="picks">'+picks+'</div>'
+    inner+='<p class="muted">默认为日历、每日一句、待办、天气、室内环境全开。关掉日历后句子与日程会占满整屏；关掉每日一句则整块留给日历。番茄钟计时中保持唤醒，系统深度休眠期间画面静止。</p><a href="'+prefix+'/photos">选择待机图片</a>'
     body+=setting_card(app,prefix,config,inner,'保存显示设置')
     inner='<h2>夜间自动熄屏</h2><p class="muted">到点自动进入待机，早上到时间自动回到看板。设备会随系统一起休眠，比整夜亮屏省电。</p>'+select('night_enabled','开关',int(settings['night_enabled']),[(1,'开启'),(0,'关闭')])+field('night_start','熄屏时间',settings['night_start'],kind='time')+field('night_end','回到看板时间',settings['night_end'],kind='time')+'<p class="muted">夜间被手动唤醒后，会先给 10 分钟再判断，不会刚点两下就睡回去。</p>'
     body+=setting_card(app,prefix,config,inner,'保存夜间设置')

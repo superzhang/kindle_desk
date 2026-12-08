@@ -2210,9 +2210,15 @@ class Application:
                     old=app.store.read(); action=values.get('action'); updates={}; target='/modules'; message='已保存，Kindle 会自动更新。'
                     if action=='module': updates={k:values.get(k) for k in ('panel_module','module_interval')}
                     elif action=='settings':
-                        fields=('time_format','weather_interval','full_refresh','idle_minutes','standby_wifi','sleep_display','standby_agenda','standby_weather','standby_home','news_wallstreetcn','news_eastmoney','news_xueqiu','news_yicai','night_enabled','night_start','night_end','quote_enabled','quote_source',
+                        fields=('time_format','weather_interval','full_refresh','idle_minutes','standby_wifi','sleep_display','news_wallstreetcn','news_eastmoney','news_xueqiu','news_yicai','night_enabled','night_start','night_end','quote_enabled','quote_source',
                                 'slot_top_left','slot_top_right','slot_middle','slot_bottom')
                         updates={k:values[k] for k in fields if k in values}
+                        # 待机显示项是多选复选框：整组一个都不勾也要能存成「全不显示」，
+                        # 所以靠隐藏字段判断这组到底有没有提交过。
+                        if 'standby_shown_present' in values:
+                            chosen=set(parsed.get('standby_shown',[]))
+                            for key in ('calendar','quote','agenda','weather','home'):
+                                updates['standby_'+key]='1' if key in chosen else '0'
                         # 哲学家是多选复选框：勾选全空也要能存成「不限」，所以靠隐藏字段判断有没有提交这一组。
                         if 'quote_authors_present' in values:
                             updates['quote_authors']=','.join(parsed.get('quote_authors',[]))

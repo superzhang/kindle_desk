@@ -50,11 +50,14 @@ DEFAULT_SETTINGS={
     'quote_enabled':True,
     'quote_source':'both',
     'quote_authors':'',
+    # 待机画面按「显示什么」逐项勾选，默认日历/名言/待办都在，天气与室内环境也算常显示项。
+    'standby_calendar':True,
+    'standby_quote':True,
     'standby_agenda':True,
-    'standby_weather':False,
-    'standby_home':False,
+    'standby_weather':True,
+    'standby_home':True,
 }
-BOOLEAN_SETTINGS={'news_wallstreetcn','news_eastmoney','news_xueqiu','news_yicai','standby_wifi','night_enabled','quote_enabled','standby_agenda','standby_weather','standby_home'}
+BOOLEAN_SETTINGS={'news_wallstreetcn','news_eastmoney','news_xueqiu','news_yicai','standby_wifi','night_enabled','quote_enabled','standby_calendar','standby_quote','standby_agenda','standby_weather','standby_home'}
 # 四个首页槽位可放同一份模块清单：天气/待办/日程/面板类模块/留空。
 SLOT_CHOICES=('weather','home','todo','agenda','countdown','news','finance','general','rss','weibo','douyin','usage','photo','off')
 CHOICE_SETTINGS={
