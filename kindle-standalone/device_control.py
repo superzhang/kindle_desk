@@ -245,7 +245,7 @@ class WiFiManager:
         LOG.info('POWER_WIFI backend=interface enabled=%s',int(enabled))
         return self.status()
 
-    def ensure_connected(self,timeout=30):
+    def ensure_connected(self,timeout=30,abort=None):
         """把 Wi-Fi 从「射频已开」推到「真的连上」。
 
         休眠时关掉射频、唤醒再开，只把开关拨回去是不够的：wpa_supplicant
@@ -253,10 +253,12 @@ class WiFiManager:
         这两种情况下屏幕右上角的 Wi-Fi 图标都是「有信号、无网络」，天气和
         新闻也就一直刷不出来。这里按需 reconnect、必要时重新取地址。
         任何一步失败都不关射频，只是把当前状态如实返回。
+        abort 是个回调：返回真就立刻收手（比如用户又让设备睡下去了）。
         """
         status=self.status()
         if not status.get('available'): return status
         if status.get('connected') and status.get('address'): return status
+        if abort and abort(): return status
         if status.get('enabled') is False:
             try: status=self.set_enabled(True,strict=False)
             except DeviceControlError as error:
@@ -277,6 +279,8 @@ class WiFiManager:
                 if status.get('address'): return status
             if self.monotonic()>=deadline: return status
             self.sleep(1)
+            if abort and abort():
+                LOG.info('WIFI_RESUME_ABORTED'); return status
 
     def _validate(self,ssid,password):
         if not isinstance(ssid,str) or not ssid: raise DeviceControlError('SSID 不能为空。')

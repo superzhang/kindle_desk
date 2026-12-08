@@ -103,6 +103,20 @@ class RadioControl(unittest.TestCase):
         self.assertTrue(status['connected']); self.assertEqual(status['ssid'],'home')
         self.assertIn(['wpa_cli','-i','wlan0','reconnect'],self.calls)
 
+    def test_ensure_connected_stops_when_device_sleeps_again(self):
+        """用户又让设备睡下去时，别继续握着射频等连网。"""
+        self.connected=False; self.calls=[]
+        def runner(args,timeout=3):
+            self.calls.append(args)
+            if args[0]=='lipc-get-prop': return 0,'1'
+            if args[0]=='wpa_cli' and args[-1]=='status': return 0,'wpa_state=DISCONNECTED'
+            return 0,''
+        wifi=device_control.WiFiManager(runner=runner)
+        with patch.object(wifi,'sleep'):
+            status=wifi.ensure_connected(timeout=60,abort=lambda:True)
+        self.assertFalse(status['connected'])
+        self.assertLessEqual(len([c for c in self.calls if c[0]=='wpa_cli' and c[-1]=='status']),2)
+
     def test_ensure_connected_renews_lease_when_associated_without_address(self):
         """关联上了但没 IP：补一次 DHCP，别让天气一直刷不出来。"""
         self.dhcp=False; self.calls=[]

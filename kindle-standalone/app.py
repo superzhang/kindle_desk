@@ -1153,7 +1153,7 @@ class Application:
                     # 射频开了不等于连上了：主动 reconnect / 续租 DHCP。
                     # 关机流程里不做，省得拖住退出。
                     if not (status.get('connected') and status.get('address')) and not self.stop.is_set():
-                        status=self.wifi.ensure_connected()
+                        status=self.wifi.ensure_connected(abort=lambda:self.standby.is_set() and not self.stop.is_set())
                         with self.lock:
                             self.wifi_status=status
                             if status.get('connected'):
