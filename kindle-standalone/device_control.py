@@ -133,7 +133,14 @@ class WiFiManager:
             result[service]=int(value.strip())
         return result
 
-    def _set_radio(self,enabled):
+    def _set_radio(self,enabled,strict=True):
+        """切换固件射频开关。
+
+        strict=False 专供「唤醒后恢复」：刚刚从休眠里出来时 wifid 重启比平时慢，
+        6 秒内读不到已开是常态，不是失败。这时回滚会把射频重新关掉——用户看到的
+        就是「唤醒以后 Wi-Fi 一直不回来」。所以非严格模式只记录、不回滚，
+        宁可留着「已开」让固件慢慢连。
+        """
         if not self._has_tool('lipc-set-prop'): return False
         previous=self.radio_state()
         if previous is None: return False
@@ -147,7 +154,7 @@ class WiFiManager:
                 if code: raise DeviceControlError('Kindle 系统未能切换 Wi-Fi 开关（'+prop+'）。')
             # The firmware applies radio policy asynchronously. An immediate
             # stale read is not a failed switch and must not trigger rollback.
-            deadline=self.monotonic()+6
+            deadline=self.monotonic()+(6 if strict else 3)
             confirmed=None
             for attempt in range(21):
                 confirmed=self.radio_state()
@@ -155,8 +162,9 @@ class WiFiManager:
                 if self.monotonic()>=deadline or attempt==20: break
                 self.sleep(.25)
             if confirmed is None or any(value!=int(enabled) for value in confirmed.values()):
-                LOG.warning('POWER_WIFI_NOT_CONFIRMED requested=%s actual=%s',int(enabled),confirmed)
-                raise DeviceControlError('Kindle 系统尚未确认 Wi-Fi 开关状态，请稍后重试。')
+                LOG.warning('POWER_WIFI_NOT_CONFIRMED requested=%s actual=%s strict=%s',
+                            int(enabled),confirmed,strict)
+                if strict: raise DeviceControlError('Kindle 系统尚未确认 Wi-Fi 开关状态，请稍后重试。')
         except DeviceControlError as error:
             LOG.warning('POWER_WIFI_CHANGE_FAILED requested=%s detail=%s',int(enabled),error)
             # Restore both original switches after a partial failure. Never
@@ -226,8 +234,8 @@ class WiFiManager:
             return
         raise DeviceControlError('不支持：缺少 ifconfig 或 ip。')
 
-    def set_enabled(self,enabled):
-        if self._set_radio(enabled): return self.status()
+    def set_enabled(self,enabled,strict=True):
+        if self._set_radio(enabled,strict): return self.status()
         if enabled:
             self._set_link(True); self._wpa_ok(['reconnect'],'启用 WiFi')
         else:
@@ -236,6 +244,39 @@ class WiFiManager:
             self._set_link(False)
         LOG.info('POWER_WIFI backend=interface enabled=%s',int(enabled))
         return self.status()
+
+    def ensure_connected(self,timeout=30):
+        """把 Wi-Fi 从「射频已开」推到「真的连上」。
+
+        休眠时关掉射频、唤醒再开，只把开关拨回去是不够的：wpa_supplicant
+        可能停在 DISCONNECTED 不再自己重连，也可能已经关联但没续租 IP。
+        这两种情况下屏幕右上角的 Wi-Fi 图标都是「有信号、无网络」，天气和
+        新闻也就一直刷不出来。这里按需 reconnect、必要时重新取地址。
+        任何一步失败都不关射频，只是把当前状态如实返回。
+        """
+        status=self.status()
+        if not status.get('available'): return status
+        if status.get('connected') and status.get('address'): return status
+        if status.get('enabled') is False:
+            try: status=self.set_enabled(True,strict=False)
+            except DeviceControlError as error:
+                LOG.warning('WIFI_REENABLE_FAILED detail=%s',error); return status
+        if not status.get('connected'):
+            try: self._wpa_ok(['reconnect'],'重连 WiFi')
+            except DeviceControlError as error: LOG.warning('WIFI_RECONNECT_FAILED detail=%s',error)
+        deadline=self.monotonic()+timeout
+        while True:
+            status=self.status()
+            if not status.get('connected'): pass
+            elif status.get('address'): return status
+            else:
+                # 关联上了却没有地址：多半是休眠期间租约过期，补一次 DHCP。
+                try: self._dhcp()
+                except DeviceControlError as error: LOG.warning('WIFI_DHCP_FAILED detail=%s',error)
+                status=self.status()
+                if status.get('address'): return status
+            if self.monotonic()>=deadline: return status
+            self.sleep(1)
 
     def _validate(self,ssid,password):
         if not isinstance(ssid,str) or not ssid: raise DeviceControlError('SSID 不能为空。')

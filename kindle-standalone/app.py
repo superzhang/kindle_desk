@@ -1139,11 +1139,29 @@ class Application:
                     if self.standby.is_set() and not self.stop.is_set(): return
                     with self.lock:
                         if not self.standby_restore_wifi: return
-                    status=self.wifi.set_enabled(True)
+                    # 非严格模式：刚出休眠时 wifid 重启比平时慢，读不到「已开」是常态。
+                    # 严格模式会在这里回滚成关，用户看到的就是「唤醒后 Wi-Fi 再也不回来」。
+                    status=self.wifi.set_enabled(True,strict=False)
+                    if status.get('enabled') is False and not self.stop.is_set():
+                        LOG.info('WIFI_RESUME_RETRY')
+                        time.sleep(2)
+                        status=self.wifi.set_enabled(True,strict=False)
                     with self.lock:
                         self.standby_restore_wifi=False
                         self.wifi_status=status
                         self.wifi_message='Wi-Fi 已恢复。'
+                    # 射频开了不等于连上了：主动 reconnect / 续租 DHCP。
+                    # 关机流程里不做，省得拖住退出。
+                    if not (status.get('connected') and status.get('address')) and not self.stop.is_set():
+                        status=self.wifi.ensure_connected()
+                        with self.lock:
+                            self.wifi_status=status
+                            if status.get('connected'):
+                                self.wifi_message='Wi-Fi 已连接'+((' '+status['ssid']) if status.get('ssid') else '')+'。'
+                            else:
+                                self.wifi_message='Wi-Fi 已开启，尚未连上路由器。'
+                            LOG.info('WIFI_RESUME connected=%s ssid=%s address=%s',
+                                     status.get('connected'),status.get('ssid'),status.get('address'))
             except Exception as error:
                 LOG.warning('Wi-Fi resume failed: %s',type(error).__name__)
                 with self.lock: self.wifi_message='Wi-Fi 尚未恢复，请在设置中手动开启。'

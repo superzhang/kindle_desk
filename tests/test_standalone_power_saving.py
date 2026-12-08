@@ -73,6 +73,53 @@ class RadioControl(unittest.TestCase):
         self.assertEqual(wait.call_count,20)
         self.assertEqual(set(self.radio.values()),{1})
 
+    def test_wake_restore_never_rolls_radio_back_off(self):
+        """唤醒时固件慢半拍读不到「已开」，不能把手刚打开的射频又关回去。"""
+        stuck={key:0 for key in self.radio}
+        self.radio={key:0 for key in self.radio}
+        with patch.object(self.wifi,'radio_state',return_value=stuck),patch.object(self.wifi,'sleep'),patch.object(self.wifi,'monotonic',side_effect=[0,100]):
+            status=self.wifi.set_enabled(True,strict=False)
+        self.assertEqual([c[-3:] for c in self.writes()],
+                         [['com.lab126.cmd','wirelessEnable','1'],['com.lab126.wifid','enable','1']])
+        self.assertEqual({c[-1] for c in self.writes()},{'1'},'唤醒恢复不该出现回滚写入')
+        self.assertTrue(status['available'])
+
+    def test_ensure_connected_reconnects_when_supplicant_stays_disconnected(self):
+        """射频已开但 wpa_supplicant 停在 DISCONNECTED：要主动 reconnect。"""
+        self.connected=False; self.calls=[]
+        def runner(args,timeout=3):
+            self.calls.append(args)
+            if args[0]=='lipc-get-prop': return 0,'1'
+            if args[0]=='wpa_cli':
+                if args[-1]=='reconnect': self.connected=True; return 0,'OK'
+                if args[-1]=='status':
+                    if self.connected: return 0,'wpa_state=COMPLETED\nssid=home\nip_address=192.0.2.7'
+                    return 0,'wpa_state=DISCONNECTED'
+                return 0,'OK'
+            return 0,''
+        wifi=device_control.WiFiManager(runner=runner)
+        with patch.object(wifi,'sleep'):
+            status=wifi.ensure_connected(timeout=5)
+        self.assertTrue(status['connected']); self.assertEqual(status['ssid'],'home')
+        self.assertIn(['wpa_cli','-i','wlan0','reconnect'],self.calls)
+
+    def test_ensure_connected_renews_lease_when_associated_without_address(self):
+        """关联上了但没 IP：补一次 DHCP，别让天气一直刷不出来。"""
+        self.dhcp=False; self.calls=[]
+        def runner(args,timeout=3):
+            self.calls.append(args)
+            if args[0]=='lipc-get-prop': return 0,'1'
+            if args[0]=='udhcpc': self.dhcp=True; return 0,''
+            if args[0]=='wpa_cli' and args[-1]=='status':
+                return 0,('wpa_state=COMPLETED\nssid=home\nip_address=192.0.2.9' if self.dhcp
+                          else 'wpa_state=COMPLETED\nssid=home')
+            return 0,''
+        wifi=device_control.WiFiManager(runner=runner)
+        with patch.object(wifi,'sleep'):
+            status=wifi.ensure_connected(timeout=5)
+        self.assertEqual(status['address'],'192.0.2.9')
+        self.assertTrue(any(c[0]=='udhcpc' for c in self.calls),'关联成功但没地址时必须补 DHCP')
+
 class SleepMaintenance(unittest.TestCase):
     def setUp(self):
         self.calls=[]; self.events=[]; self.state='active'
@@ -135,6 +182,7 @@ class AppPowerSaving(unittest.TestCase):
         self.assertTrue(self.a.standby_restore_wifi)
         self.a.standby.clear(); worker()
         self.assertEqual(self.a.wifi.set_enabled.call_args.args,(True,))
+        self.assertFalse(self.a.wifi.set_enabled.call_args.kwargs.get('strict',True))
         self.assertFalse(self.a.standby_restore_wifi)
 
     def test_reentering_standby_keeps_pending_radio_restore(self):
@@ -145,7 +193,7 @@ class AppPowerSaving(unittest.TestCase):
     def test_shutdown_restores_radio_even_when_sleep_page_was_open(self):
         self.a.standby.set(); self.a.standby_restore_wifi=True; self.a.stop.set()
         self.a.restore_standby_wifi(background=False)
-        self.a.wifi.set_enabled.assert_called_once_with(True)
+        self.a.wifi.set_enabled.assert_called_once_with(True,strict=False)
 
     def test_system_sleep_blocks_network_without_polling_battery(self):
         self.a.enter_standby(system=True); self.a.device=Mock()
