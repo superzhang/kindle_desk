@@ -367,8 +367,11 @@ class Device:
                     x,y=point
                     mode=self.app.mode
                     self.app.note_activity()
-                    px=round((x-xmin)*(ui.SCREEN[0]-1)/max(1,xmax-xmin))
-                    py=round((y-ymin)*(ui.SCREEN[1]-1)/max(1,ymax-ymin))
+                    # 先按原始范围归一化到真实屏幕像素，再换算回 600x800 逻辑坐标：
+                    # 渲染是逻辑坐标乘 SCALE 落屏的，直接拿屏幕像素做命中判定会偏右下。
+                    sx=(x-xmin)*(ui.SCREEN[0]-1)/max(1,xmax-xmin)
+                    sy=(y-ymin)*(ui.SCREEN[1]-1)/max(1,ymax-ymin)
+                    px,py=ui.to_logical(sx,sy)
                     action=self.app.tap_action(px,py)
                     if action is None: continue
                     # 只有真正产生动作的点击才占防抖窗口，点空白不该吞掉下一下。

@@ -143,4 +143,66 @@ class TouchWakeTests(unittest.TestCase):
         self.assertGreaterEqual(self.a.touch_guard_until,before+app.TouchTap.WAKE_GUARD)
 
 
+class TouchCoordinateTests(unittest.TestCase):
+    """触摸必须换算回 600x800 逻辑坐标。
+
+    渲染是逻辑坐标乘 SCALE 放大后落屏的；直接把屏幕像素当逻辑坐标交给
+    热区判定，点击会整体偏右下——真机上表现为「点天气跳到金融资讯」。
+    """
+    DEVICE=(1072,1436,3)   # 真机 fb 尺寸与上下留边
+
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory(); self.root=Path(self.temp.name)
+        (self.root/'data').mkdir()
+        atomic_json(self.root/'data/agenda.json',dict(token='c'*48,revision=0,events=[],todos=[]))
+        self.a=app.Application(self.root); self.a.mode='dashboard'; self.a.touch_guard_until=0.0
+        self.ui=sys.modules['renderer']
+        self.saved=(self.ui.SCREEN,self.ui.SCALE,self.ui.PAD_Y)
+        width,height,pad=self.DEVICE
+        self.ui.SCREEN=(width,height)
+        self.ui.SCALE=width/self.ui.LOGICAL_W
+        self.ui.PAD_Y=pad
+
+    def tearDown(self):
+        self.ui.SCREEN,self.ui.SCALE,self.ui.PAD_Y=self.saved
+        self.temp.cleanup()
+
+    def screen_point(self,logical_x,logical_y):
+        """视觉上的逻辑点 → 原始触摸值（触屏 0:1071 / 0:1447）→ 换算出的屏幕像素。"""
+        raw_x=logical_x*self.ui.SCALE
+        raw_y=logical_y*self.ui.SCALE+self.ui.PAD_Y
+        return (raw_x*(self.ui.SCREEN[0]-1)/1071,raw_y*(self.ui.SCREEN[1]-1)/1447)
+
+    def tap_at(self,logical_x,logical_y):
+        sx,sy=self.screen_point(logical_x,logical_y)
+        return self.a.tap_action(*self.ui.to_logical(sx,sy))
+
+    def test_round_trip_is_identity(self):
+        # 触屏报 0:1447 而 fb 是 1436，往返会差几个像素（越靠下越明显），属可接受误差。
+        for logical_x,logical_y in [(0,0),(163,238),(300,400),(599,799)]:
+            x,y=self.ui.to_logical(*self.screen_point(logical_x,logical_y))
+            self.assertAlmostEqual(x,logical_x,delta=8)
+            self.assertAlmostEqual(y,logical_y,delta=8)
+
+    def test_weather_card_opens_weather_not_finance(self):
+        # 天气块（top_left）中心：曾经被算成中间面板的坐标，落到金融资讯。
+        self.assertEqual(self.tap_at(163,238),'weather')
+
+    def test_todo_card_opens_todos(self):
+        self.assertEqual(self.tap_at(440,238),'todos')
+
+    def test_bottom_icons_stay_inside_the_screen(self):
+        self.assertEqual(self.tap_at(556,740),'quit')
+        self.assertEqual(self.tap_at(520,740),'settings')
+        self.assertEqual(self.tap_at(484,740),'pair')
+
+    def test_off_screen_input_is_clamped(self):
+        self.assertEqual(self.ui.to_logical(-50,-50),(0,0))
+        self.assertEqual(self.ui.to_logical(5000,5000),(self.ui.LOGICAL_W-1,self.ui.LOGICAL_H-1))
+
+    def test_full_screen_width_reaches_last_column(self):
+        self.assertEqual(self.ui.to_logical(self.ui.SCREEN[0]-1,self.ui.SCREEN[1]-1),
+                         (self.ui.LOGICAL_W-1,self.ui.LOGICAL_H-1))
+
+
 if __name__=='__main__': unittest.main()

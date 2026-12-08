@@ -26,6 +26,16 @@ if SCREEN[1] > SCREEN[0] * 1.9:
 LOGICAL_W,LOGICAL_H=600,800
 SCALE=SCREEN[0]/LOGICAL_W
 PAD_Y=round((SCREEN[1]-LOGICAL_H*SCALE)/2)
+
+def to_logical(x,y):
+    """真实屏幕像素 → 600x800 逻辑坐标。
+
+    绘制全部按逻辑坐标布局，落屏时才乘 SCALE 并上下留边，所以触摸反过来
+    必须先减去留边再除 SCALE；直接把屏幕像素当逻辑坐标用，点击会整体
+    偏向右下方（点天气会落到中间那块面板上）。
+    """
+    return (min(LOGICAL_W-1,max(0,round(x/SCALE))),
+            min(LOGICAL_H-1,max(0,round((y-PAD_Y)/SCALE))))
 NEWS_LIMIT=300
 NEWS_MAX_AGE=48*3600
 def now(): return datetime.now(TZ)
