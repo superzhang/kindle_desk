@@ -1164,6 +1164,25 @@ class Application:
             self.requests.put('wifi_changed')
         threading.Thread(target=work,daemon=True).start()
 
+    def recover_wifi(self):
+        """兜底：按设备上那份凭据重新建一次网络。
+
+        射频关掉再打开会重启 wpa_supplicant；当初用 wpa_cli 加进去、
+        没有 save_config 的网络只活在内存里，一重启就没了，这时 reconnect
+        无网可连，表现就是「Wi-Fi 开着但永远连不上」。autowifi.sh 是这台
+        机器上早已验证过的那条路（读 /mnt/us/wifi.conf 重建 network）。
+        """
+        script=self.root/'autowifi.sh'
+        if not script.is_file(): return False
+        LOG.info('WIFI_RECOVER script=%s',script)
+        try:
+            result=subprocess.run(['sh',str(script)],timeout=40,capture_output=True)
+        except (OSError,subprocess.SubprocessError) as error:
+            LOG.warning('WIFI_RECOVER_FAILED detail=%s',type(error).__name__); return False
+        LOG.info('WIFI_RECOVER_DONE code=%s out=%s',result.returncode,
+                 (result.stdout or b'').decode('utf-8','replace').strip()[-120:])
+        return result.returncode==0
+
     def restore_standby_wifi(self,background=True):
         with self.lock:
             if not self.standby_restore_wifi: return
@@ -1191,15 +1210,17 @@ class Application:
                     # 射频开了不等于连上了：主动 reconnect / 续租 DHCP。
                     # 关机流程里不做，省得拖住退出。
                     if not (status.get('connected') and status.get('address')) and not self.stop.is_set():
-                        status=self.wifi.ensure_connected(abort=lambda:self.standby.is_set() and not self.stop.is_set())
+                        status=self.wifi.ensure_connected(abort=lambda:self.standby.is_set() and not self.stop.is_set(),
+                                                          recover=self.recover_wifi)
                         with self.lock:
                             self.wifi_status=status
                             if status.get('connected'):
                                 self.wifi_message='Wi-Fi 已连接'+((' '+status['ssid']) if status.get('ssid') else '')+'。'
                             else:
                                 self.wifi_message='Wi-Fi 已开启，尚未连上路由器。'
-                            LOG.info('WIFI_RESUME connected=%s ssid=%s address=%s',
-                                     status.get('connected'),status.get('ssid'),status.get('address'))
+                            LOG.info('WIFI_RESUME connected=%s ssid=%s address=%s state=%s message=%s',
+                                     status.get('connected'),status.get('ssid'),status.get('address'),
+                                     status.get('state'),status.get('message'))
             except Exception as error:
                 LOG.warning('Wi-Fi resume failed: %s',type(error).__name__)
                 with self.lock: self.wifi_message='Wi-Fi 尚未恢复，请在设置中手动开启。'

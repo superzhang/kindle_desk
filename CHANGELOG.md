@@ -5,6 +5,22 @@
 
 ## 未发布 · 待机逐项勾选 · 每日一句多来源
 
+### 修复：唤醒后 Wi-Fi 连不回来
+
+真机日志：唤醒后射频确实拨回「开」，但 `WIFI_RESUME connected=False`，此后
+天气和新闻一直刷不出来，直到重启看板。
+
+- 根因：关射频会让 `wpa_supplicant` 重启。当初用 `wpa_cli` 加进去、没有
+  `save_config` 的网络只活在内存里，一重启就没了，`reconnect` 无网可连；
+  而重启瞬间控制通道 `/var/run/wpa_supplicant/wlan0` 还不存在，一次
+  `reconnect` 必然报 `non-global ctrl_ifname` 然后被放弃。
+- 现在控制通道就绪后再重连，通道没建好就每 4 秒再探一次；连接过程中的
+  `state` 与 `message` 一并写进 `WIFI_RESUME` 日志，下次出问题不用猜。
+- 仍未连上时走兜底：调设备上那份 `autowifi.sh`（读 `/mnt/us/wifi.conf`）
+  按凭据重建网络，凭据不搬进程序；重建期间自动延长等待，脚本失败只记日志。
+- 用户又让设备睡下去时会立刻收手，不做这十几秒的重建。
+- 回归：新增 `tests/test_standalone_wifi_resume.py`（9 项），`tests/` 共 233 项。
+
 ### 修复：数据文件被占用时会无限等待；夜间熄屏不看人在不在用
 
 - `disk_lock()` 从无超时 `flock` 改成带期限的重试：电脑端编辑器或另一份看板拿着

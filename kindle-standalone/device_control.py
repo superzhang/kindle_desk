@@ -245,7 +245,19 @@ class WiFiManager:
         LOG.info('POWER_WIFI backend=interface enabled=%s',int(enabled))
         return self.status()
 
-    def ensure_connected(self,timeout=30,abort=None):
+    def ctrl_ready(self):
+        """wpa_supplicant 的控制通道是否已经建好。
+
+        射频关掉再打开时 supplicant 会重启，`/var/run/wpa_supplicant/wlan0`
+        在最初一两秒并不存在，这时任何 wpa_cli 子命令都只会拿到
+        「Failed to connect to non-global ctrl_ifname」。
+        """
+        try: code,output=self._wpa(['ping'],3)
+        except DeviceControlError: return False
+        if code: return False
+        return 'FAIL' not in output.upper()
+
+    def ensure_connected(self,timeout=30,abort=None,recover=None):
         """把 Wi-Fi 从「射频已开」推到「真的连上」。
 
         休眠时关掉射频、唤醒再开，只把开关拨回去是不够的：wpa_supplicant
@@ -254,6 +266,9 @@ class WiFiManager:
         新闻也就一直刷不出来。这里按需 reconnect、必要时重新取地址。
         任何一步失败都不关射频，只是把当前状态如实返回。
         abort 是个回调：返回真就立刻收手（比如用户又让设备睡下去了）。
+        recover 是最后兜底：supplicant 重启后，用 wpa_cli 临时加进内存、
+        没有 save_config 的网络会一起消失，reconnect 无网可连；这时只有
+        按设备上那份凭据重新建一次网络才能连回来。
         """
         status=self.status()
         if not status.get('available'): return status
@@ -263,24 +278,43 @@ class WiFiManager:
             try: status=self.set_enabled(True,strict=False)
             except DeviceControlError as error:
                 LOG.warning('WIFI_REENABLE_FAILED detail=%s',error); return status
-        if not status.get('connected'):
-            try: self._wpa_ok(['reconnect'],'重连 WiFi')
-            except DeviceControlError as error: LOG.warning('WIFI_RECONNECT_FAILED detail=%s',error)
         deadline=self.monotonic()+timeout
+        recover_at=self.monotonic()+min(8.0,timeout/2)
+        next_try=self.monotonic(); recovered=False
         while True:
             status=self.status()
-            if not status.get('connected'): pass
-            elif status.get('address'): return status
-            else:
+            if status.get('connected') and status.get('address'): return status
+            if abort and abort():
+                LOG.info('WIFI_RESUME_ABORTED'); return status
+            moment=self.monotonic()
+            if status.get('connected'):
                 # 关联上了却没有地址：多半是休眠期间租约过期，补一次 DHCP。
                 try: self._dhcp()
                 except DeviceControlError as error: LOG.warning('WIFI_DHCP_FAILED detail=%s',error)
                 status=self.status()
                 if status.get('address'): return status
-            if self.monotonic()>=deadline: return status
+            elif moment>=next_try:
+                # supplicant 刚重启时控制通道还不存在，这时 reconnect 必然失败；
+                # 每 4 秒再探一次，通道回来了就立刻重连。
+                next_try=moment+4
+                if self.ctrl_ready():
+                    try:
+                        self._wpa_ok(['reconnect'],'重连 WiFi')
+                        # 刚发出重连，supplicant 还要几十毫秒到几秒去关联；先别急着动兜底脚本。
+                        recover_at=max(recover_at,moment+6)
+                    except DeviceControlError as error: LOG.warning('WIFI_RECONNECT_FAILED detail=%s',error)
+                else: LOG.info('WIFI_CTRL_NOT_READY')
+            if recover and not recovered and moment>=recover_at:
+                recovered=True
+                LOG.info('WIFI_RECOVER attempt')
+                try: recover()
+                except Exception as error: LOG.warning('WIFI_RECOVER_FAILED detail=%s',error)
+                # 重建网络本身要十几秒，别让它被原来的期限打断。
+                deadline=max(deadline,self.monotonic()+20)
+            if moment>=deadline:
+                LOG.info('WIFI_NOT_CONNECTED state=%s',status.get('state'))
+                return status
             self.sleep(1)
-            if abort and abort():
-                LOG.info('WIFI_RESUME_ABORTED'); return status
 
     def _validate(self,ssid,password):
         if not isinstance(ssid,str) or not ssid: raise DeviceControlError('SSID 不能为空。')
