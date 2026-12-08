@@ -358,7 +358,7 @@ def quote_of_day(day=None, source='both', selected=(), festivals=()):
     if picked == 'poetry':
         hit = poetry_quote(day)
         if hit: return hit
-        picked = next(name for name in usable if name != 'poetry')
+        picked = next((name for name in usable if name != 'poetry'), 'philosophy')
     custom = custom_quotes()
     if picked == 'motivation' and not custom:
         for name in festivals or ():

@@ -1966,12 +1966,17 @@ class Application:
                 Path('/tmp/kindle-standalone-show').unlink()
                 if self.mode=='screensaver': self.leave_standby()
                 self.requests.put('dashboard')
+            action=None
             try:
                 action=self.requests.get(timeout=STANDBY_BATTERY_SECONDS if self.standby.is_set() else 0.5)
                 self.handle_action(action)
                 self.maintain_power()
                 if self.stop.is_set(): break
             except queue.Empty: pass
+            except Exception:
+                # 一条动作出错只丢这一条。循环线程一死，屏幕就停在最后一帧，
+                # 触摸还在往队列里塞，只能重开看板才能恢复。
+                LOG.exception('Action failed action=%r',action)
             if not self.storage_available():
                 # Hand the device back completely. Leaving an 'editor' session
                 # alive here makes background power maintenance block sleep in

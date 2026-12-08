@@ -134,12 +134,19 @@ def event_fields(data):
 
 def atomic_json(path, value):
     path=Path(path)
-    temporary=path.with_suffix('.tmp')
-    with temporary.open('w',encoding='utf-8',newline='\n') as output:
-        json.dump(value,output,ensure_ascii=False,indent=2)
-        output.flush()
-        os.fsync(output.fileno())
-    os.replace(str(temporary),str(path))
+    # 临时名带到进程和线程，两个入口同时写同一个 json 时不会互相踩掉临时文件
+    # （踩掉后 os.replace 会拿到一个已被换走的文件）。
+    temporary=path.with_name('%s.%d.%d.tmp'%(path.name,os.getpid(),threading.get_ident()))
+    try:
+        with temporary.open('w',encoding='utf-8',newline='\n') as output:
+            json.dump(value,output,ensure_ascii=False,indent=2)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(str(temporary),str(path))
+    finally:
+        if temporary.exists():
+            try: temporary.unlink()
+            except OSError: pass
 
 class Store:
     def __init__(self,path):
