@@ -253,4 +253,73 @@ class AppPowerSaving(unittest.TestCase):
         with patch.object(Path,'exists',side_effect=PermissionError(errno.EACCES,'denied')):
             with self.assertRaises(PermissionError): self.a.storage_available()
 
+class ActivityRefresh(unittest.TestCase):
+    """powerd 的屏保计时必须比它自己的期限更快被顺延。"""
+
+    def setUp(self):
+        self.calls=[]; self.state='active'
+        def runner(args,timeout=3):
+            self.calls.append(list(args))
+            if args[0]=='lipc-get-prop':
+                return 0,{'state':self.state,'preventScreenSaver':'0'}.get(args[-1],'')
+            return 0,''
+        self.power=device_control.KindlePower(lambda event: None,threading.Event(),runner=runner)
+        self.power.backend='powerd'
+        self.power.maintain(False)      # 先把 protected 从 None 收敛到 False
+        self.calls.clear()
+
+    def pings(self):
+        return [c for c in self.calls
+                if c[0]=='lipc-set-prop' and c[-2]=='touchScreenSaverTimeout']
+
+    def test_refresh_happens_well_inside_the_screensaver_window(self):
+        # 真机上 powerd 用 60 秒一档的计时，原来每 60 秒顺延一次正好踩点。
+        self.assertLessEqual(device_control.KindlePower.REFRESH_SECONDS,30)
+
+    def test_stale_timer_is_pushed_again(self):
+        self.power.last_maintain=device_control.time.monotonic()\
+            -device_control.KindlePower.REFRESH_SECONDS-1
+        self.power.maintain(False)
+        self.assertEqual(len(self.pings()),1)
+
+    def test_recent_refresh_is_not_repeated(self):
+        self.power.last_maintain=device_control.time.monotonic()-5
+        self.power.maintain(False)
+        self.assertEqual(self.pings(),[])
+
+    def test_forced_refresh_always_pushes(self):
+        self.power.last_maintain=device_control.time.monotonic()-5
+        self.power.maintain(False,force=True)
+        self.assertEqual(len(self.pings()),1)
+
+
+class AppActivityPing(unittest.TestCase):
+    """有用户操作就要立刻顺延，否则唤醒后几秒又被收回待机。"""
+
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory(); self.root=Path(self.temp.name)
+        (self.root/'data').mkdir()
+        atomic_json(self.root/'data/agenda.json',dict(token='c'*48,revision=0,events=[],todos=[]))
+        self.a=app.Application(self.root)
+        self.a.wifi=Mock(); self.a.wifi.is_enabled.return_value=False
+        self.a.power=Mock()
+
+    def tearDown(self): self.temp.cleanup()
+
+    def test_wake_forces_a_refresh(self):
+        self.a.mode='screensaver'
+        self.a.leave_standby()
+        self.a.maintain_power()
+        self.assertTrue(self.a.power.maintain.call_args.kwargs.get('force'))
+
+    def test_repeated_taps_within_the_floor_do_not_repeat_lipc(self):
+        self.a.mode='screensaver'; self.a.leave_standby()
+        self.a.maintain_power()
+        self.assertTrue(self.a.power.maintain.call_args.kwargs.get('force'))
+        self.a.power.reset_mock()
+        self.a.note_activity()          # 1 秒后又点了一下
+        self.a.maintain_power()
+        self.assertFalse(self.a.power.maintain.call_args.kwargs.get('force'))
+
+
 if __name__=='__main__': unittest.main()

@@ -472,6 +472,9 @@ class Application:
         self.requests=queue.Queue()
         self.mode='dashboard'
         self.last_activity=time.monotonic()
+        # 用户动过就要顺延 powerd 的屏保计时（见 note_activity / maintain_power）。
+        self.power_activity=False
+        self.power_pinged=0.0
         self.standby_moment=None
         self.night_standby=False
         self.night_snooze_until=0
@@ -574,6 +577,8 @@ class Application:
 
     def note_activity(self):
         self.last_activity=time.monotonic()
+        # 标记“该给 powerd 顺延一次屏保计时了”，由 maintain_power 实际执行。
+        self.power_activity=True
 
     def request_stop(self):
         # 退出时清掉夜间闹钟，避免看板关了设备还被定时叫醒。
@@ -1030,7 +1035,14 @@ class Application:
         return self.updating or self.mode=='form' or self.pomodoro.view()['state']=='running'
 
     def maintain_power(self):
-        if self.power and not self.stop.is_set(): self.power.maintain(self.protected_mode())
+        if not self.power or self.stop.is_set(): return
+        # 刚刚有用户操作就立刻顺延一次 powerd 的屏保计时，尤其是唤醒之后：
+        # 计时器还停在睡前的到期时刻，不推它一下，几秒后屏幕又被收回待机。
+        # 5 秒内的连续点击只算一次，不必每一下都去 lipc。
+        force=self.power_activity and time.monotonic()-self.power_pinged>=5
+        self.power_activity=False
+        if force: self.power_pinged=time.monotonic()
+        self.power.maintain(self.protected_mode(),force=force)
 
     def record_power(self,reason):
         if not self.device or not self.power: return

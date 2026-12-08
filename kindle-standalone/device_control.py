@@ -579,6 +579,10 @@ class KindlePower:
     """
     EVENTS='*'
     SLEEP_STATES=('screensaver','readytosuspend','suspended','suspend','sleep')
+    # powerd 的屏保计时只有一分钟左右（就是这个值写进去的那个量级），
+    # 原来每 60 秒顺延一次正好踩在到期点上：一次漏掉就黑屏，
+    # 唤醒后更是直接超时，几秒内又被收回待机。这里留出三倍余量。
+    REFRESH_SECONDS=20
     def __init__(self,callback,stop_event,runner=None,logger=None):
         self.callback=callback; self.stop_event=stop_event
         self.runner=runner or _command; self.logger=logger or LOG
@@ -725,7 +729,7 @@ class KindlePower:
     def _maintain(self,protected=False,force=False):
         if self.backend!='powerd' or self.stop.is_set() or self.stop_event.is_set(): return
         if self.sleeping and not protected: return
-        due=force or protected!=self.protected or time.monotonic()-self.last_maintain>=60
+        due=force or protected!=self.protected or time.monotonic()-self.last_maintain>=self.REFRESH_SECONDS
         # A notification may still be buffered when the network thread runs.
         # Check the OS before sending simulated activity, not just our cache.
         if due and not protected and self.read_state() in self.SLEEP_STATES:
@@ -738,7 +742,7 @@ class KindlePower:
                 self.protected=protected
                 self.logger.info('POWER_POLICY protected=%s',int(protected))
         if self.sleeping and not protected: return
-        if force or time.monotonic()-self.last_maintain>=60:
+        if force or time.monotonic()-self.last_maintain>=self.REFRESH_SECONDS:
             # Another Kindle component may reset this property. Read it back
             # periodically so our cached policy cannot leave the button blocked.
             try:
