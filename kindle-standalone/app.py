@@ -29,7 +29,15 @@ NEWS_TOTAL=60
 AI_KW=re.compile(r'\bAI\b|AIGC|AGI\b|人工智能|大模型|OpenAI|DeepSeek|ChatGPT|智能体|算力|英伟达|NVIDIA|机器人|Anthropic|黄仁勋|具身智能|商汤|智谱|月之暗面|Kimi|豆包|通义|文心|Sora|Copilot',re.I)
 
 class TouchTap:
-    """Emit once on finger release, never repeatedly while holding a button."""
+    """Emit once on finger release, never repeatedly while holding a button.
+
+    驱动之间差异很大：有的只发 BTN_TOUCH，有的只发 ABS_MT_TRACKING_ID=-1，
+    有的只报压力。抬起信号必须相互兜底，否则某一类驱动会让 down 永久为真，
+    表现为“点屏幕没反应，等一会儿才莫名跳一下”。
+    """
+    IDLE_RESET=1.5
+    WAKE_GUARD=0.9
+
     def __init__(self):
         self.x=self.y=None
         self.slot=0
@@ -41,8 +49,12 @@ class TouchTap:
         self.down=False
         self.start=None
         self.cancelled=False
+        self.last_signal=0.0
+        self.drag=35
 
-    def feed(self,kind,code,value):
+    def feed(self,kind,code,value,now=None):
+        now=time.monotonic() if now is None else now
+        if kind or code: self.last_signal=now
         if kind==0 and code==2: self.type_a=True
         if kind==1 and code==330: self.button=bool(value)
         elif kind==3:
@@ -53,7 +65,9 @@ class TouchTap:
             elif code==1 or (code==54 and self.slot==0): self.y=value; self.changed=True
         if kind!=0 or code!=0: return None
         contacts=sum(value>=0 for value in self.tracking.values())
-        if self.button is not None: active=self.button
+        # 追踪号归零是明确的抬起，优先于可能一直没归零的 BTN_TOUCH。
+        if self.tracking and not contacts: active=False
+        elif self.button is not None: active=self.button
         elif self.type_a: active=self.changed
         elif self.tracking: active=contacts>0
         elif self.pressure is not None: active=self.pressure>0
@@ -66,12 +80,24 @@ class TouchTap:
                 self.start=point
                 self.cancelled=False
             if contacts>1: self.cancelled=True
-            if point and self.start and max(abs(point[i]-self.start[i]) for i in (0,1))>35:
+            if point and self.start and max(abs(point[i]-self.start[i]) for i in (0,1))>self.drag:
                 self.cancelled=True
         elif self.down and point and not self.cancelled:
             result=point
         self.down=active
+        # 每一轮结束都清掉起点，避免一次丢失的抬起把下一轮的距离基准带偏。
+        if not active:
+            self.start=None
+            self.cancelled=False
         return result
+
+    def idle(self,now=None):
+        """select 空转时调用：很久没有任何事件却仍按着，就把状态复位。"""
+        now=time.monotonic() if now is None else now
+        if not self.down or now-self.last_signal<TouchTap.IDLE_RESET: return False
+        self.down=False; self.start=None; self.cancelled=False; self.changed=False
+        self.button=None; self.pressure=None; self.tracking.clear()
+        return True
 
 TOUCH_DEVICE_ENV='KINDLE_TOUCH_DEVICE'
 
@@ -101,9 +127,6 @@ def _evdev_info(path):
     finally:
         try: os.close(fd)
         except OSError: pass
-
-def _evdev_has_mt(path):
-    return _evdev_info(path)[0]=='mt'
 
 def find_touch_device(fallback='/dev/input/event1'):
     """按能力探测触摸屏节点；KT2 固定为 event1，Voyage/PW 等机型编号不同。"""
@@ -303,7 +326,13 @@ class Device:
 
     def touch_loop(self):
         import fcntl,select
-        fd=os.open(find_touch_device(),os.O_RDONLY|os.O_NONBLOCK)
+        path=find_touch_device()
+        try:
+            fd=os.open(path,os.O_RDONLY|os.O_NONBLOCK)
+        except OSError as error:
+            # 打不开就没有触摸，但看板本身还能用手机管理页操作，不能整机装死。
+            LOG.warning('TOUCH_UNAVAILABLE %s (%s)；请用手机管理页操作',path,error.strerror or error)
+            return
         def limits(codes,fallback):
             for code in codes:
                 try:
@@ -317,29 +346,36 @@ class Device:
         ymin,ymax=limits((54,1),799)
         LOG.info('Touch ranges x=%s:%s y=%s:%s',xmin,xmax,ymin,ymax)
         tap=TouchTap()
+        # 拖动阈值按坐标范围给，避免大范围设备(如 0..4095)上轻微抖动就取消点击。
+        tap.drag=max(35,round(max(xmax-xmin,ymax-ymin)*0.05))
         last=0
         packet=struct.Struct('<IIHHi')
+        pending=b''
         try:
             while not self.app.stop.is_set():
                 ready,_,_=select.select([fd],[],[],0.5)
-                if not ready: continue
-                raw=os.read(fd,packet.size*32)
-                for offset in range(0,len(raw)-packet.size+1,packet.size):
+                if not ready:
+                    if tap.idle(): LOG.info('TOUCH_IDLE_RESET 抬起信号丢失，已复位按住状态')
+                    continue
+                pending+=os.read(fd,packet.size*32)
+                usable=len(pending)-len(pending)%packet.size
+                raw,pending=pending[:usable],pending[usable:]
+                for offset in range(0,len(raw),packet.size):
                     _,_,kind,code,value=packet.unpack_from(raw,offset)
                     point=tap.feed(kind,code,value)
-                    if point is not None:
-                        x,y=point
-                        mode=self.app.mode
-                        if mode=='editor': continue
-                        self.app.note_activity()
-                        px=round((x-xmin)*599/max(1,xmax-xmin))
-                        py=round((y-ymin)*799/max(1,ymax-ymin))
-                        if time.monotonic()-last<(0.12 if mode=='form' else 0.9): continue
-                        last=time.monotonic()
-                        action=self.app.tap_action(px,py)
-                        if action is None: continue
-                        LOG.info('Touch mode=%s x=%s y=%s',mode,px,py)
-                        self.app.requests.put(action)
+                    if point is None: continue
+                    x,y=point
+                    mode=self.app.mode
+                    self.app.note_activity()
+                    px=round((x-xmin)*(ui.SCREEN[0]-1)/max(1,xmax-xmin))
+                    py=round((y-ymin)*(ui.SCREEN[1]-1)/max(1,ymax-ymin))
+                    action=self.app.tap_action(px,py)
+                    if action is None: continue
+                    # 只有真正产生动作的点击才占防抖窗口，点空白不该吞掉下一下。
+                    if time.monotonic()-last<(0.12 if mode=='form' else 0.9): continue
+                    last=time.monotonic()
+                    LOG.info('Touch mode=%s x=%s y=%s action=%s',mode,px,py,action)
+                    self.app.requests.put(action)
         finally: os.close(fd)
 
 class Pomodoro:
@@ -480,6 +516,7 @@ class Application:
         self.todo_message=''
         self.event_return='dashboard'
         self.drawing=False
+        self.touch_guard_until=0.0
         self.form=None
         self.form_return='dashboard'
         self.updating=False
@@ -986,7 +1023,7 @@ class Application:
             if not self.stop.is_set(): self.requests.put(('weibo_detail_result',generation,item))
 
     def protected_mode(self):
-        return self.updating or self.mode in ('form','editor') or self.pomodoro.view()['state']=='running'
+        return self.updating or self.mode=='form' or self.pomodoro.view()['state']=='running'
 
     def maintain_power(self):
         if self.power and not self.stop.is_set(): self.power.maintain(self.protected_mode())
@@ -1203,6 +1240,9 @@ class Application:
 
     def leave_standby(self,system=False):
         if self.mode!='screensaver': return
+        # 叫醒的那一次触摸还没抬指，紧接着抬指会落到刚出现的看板上。
+        # 这里先记一个抑制窗口，tap_action 在窗口内直接丢弃点击。
+        self.touch_guard_until=time.monotonic()+TouchTap.WAKE_GUARD
         if self.night_standby:
             # 夜间被用户叫醒：先给 10 分钟，别立刻又睡回去。
             self.night_standby=False
@@ -1231,7 +1271,7 @@ class Application:
         else: self.enter_standby()
 
     def maybe_standby(self):
-        if self.mode in ('screensaver','editor','form') or self.updating: return
+        if self.mode in ('screensaver','form') or self.updating: return
         if self.pomodoro.view()['state']=='running': return
         minutes=self.preferences().get('idle_minutes',15)
         if minutes and time.monotonic()-self.last_activity>=minutes*60:
@@ -1362,9 +1402,15 @@ class Application:
         return None
 
     def tap_action(self,x,y):
-        if self.drawing or self.updating or self.mode=='editor': return None
+        if self.updating: return None
         mode=self.mode
-        if mode=='screensaver': return 'power_toggle'
+        # 待机时点屏幕只表达“醒过来”，不能表达“翻转电源状态”：唤醒后 mode 已变，
+        # 再按当前模式翻转就会立刻睡回去并关掉 Wi-Fi。这里也先于 drawing 判断，
+        # 待机屏正在整屏刷新时点一下同样能唤醒。
+        if mode=='screensaver': return 'wake'
+        if self.drawing: return None
+        # 唤醒的那次触摸可能在抬指前就已切换成看板，这一小段窗口内不吃任何点击。
+        if time.monotonic()<self.touch_guard_until: return None
         if mode=='form':
             action=native_input.tap(self.form,x,y)
             return ('form',action) if action else None
@@ -1626,6 +1672,10 @@ class Application:
         if (self.pomodoro.view()['state']=='running' and action not in
                 ('pomodoro','pomodoro_toggle','pomodoro_reset','pomodoro_less','pomodoro_more','wifi_changed')):
             self.mode='pomodoro'; self.redraw.set(); return
+        if action=='wake':
+            # 幂等：powerd 可能已经先把画面叫醒了，这时点屏幕只算一次唤醒。
+            self.leave_standby()
+            return
         if action=='power_toggle': self.toggle_standby(); return
         if self.mode=='screensaver': return
         if action=='wifi_changed': self.redraw.set(); return
