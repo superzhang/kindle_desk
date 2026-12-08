@@ -1713,6 +1713,13 @@ class Application:
             if self.mode=='screensaver': self.redraw.set()
             return
         if action=='system_sleep':
+            # 记录是谁让屏幕睡下去的：powerd 自己的屏保计时器 vs 我们的空闲判定。
+            # idle 远小于 idle_minutes 就说明是固件抢先熄屏，不是看板的错。
+            if self.mode!='screensaver':
+                LOG.info('STANDBY_SYSTEM idle=%.0fs idle_minutes=%s event=%s',
+                         time.monotonic()-self.last_activity,
+                         self.preferences().get('idle_minutes',15),
+                         getattr(self.power,'last_event','') or '-')
             if self.protected_mode():
                 if self.power: self.power.wake(); self.power.maintain(True,force=True)
                 if self.pomodoro.view()['state']=='running': self.mode='pomodoro'
