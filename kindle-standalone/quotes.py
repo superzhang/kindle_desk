@@ -1,7 +1,10 @@
-"""每日一句：励志短句、哲学家、今日诗词三个来源。
+"""每日一句：励志短句、哲学家、今日诗词、整首诗词四个来源。
 
-三个来源各有一个开关，勾几个就轮着来：第 N 天用第 N % 来源数 那个来源，
+各有一个开关，勾几个就轮着来：第 N 天用第 N % 来源数 那个来源，
 每个来源内部再按天取句。同一天里始终同一句，过零点才换。
+
+「今日诗词」联网取句，接口每次只给一首诗里的一句；「整首诗词」是随程序自带的
+唐诗、宋词三百首，不联网，每天一首整首（见 anthology.py）。
 
 自定义：在设备的 kindle-standalone/data/quotes.txt 里一行写一句，
 文件存在且非空时，励志短句这一路只用这份自定义列表；删掉文件就回到内置列表。
@@ -15,7 +18,8 @@ import random
 SOURCES = (
     ('quote_src_motivation', '励志短句', 'motivation', '内置短句，可用 quotes.txt 换成自己的'),
     ('quote_src_philosophy', '哲学家', 'philosophy', '从下面勾选的哲学家里取'),
-    ('quote_src_poetry', '今日诗词', 'poetry', '每天联网取一条，离线时用缓存'),
+    ('quote_src_poetry', '今日诗词', 'poetry', '每天联网取一句，离线时用缓存'),
+    ('quote_src_anthology', '整首诗词', 'anthology', '内置唐诗、宋词三百首，每天一首整首'),
 )
 SOURCE_KEYS = tuple(row[0] for row in SOURCES)
 SOURCE_NAMES = tuple(row[2] for row in SOURCES)
@@ -276,6 +280,23 @@ def poetry_quote(day):
         return None
 
 
+def anthology_poem(day):
+    """内置诗词库里当天那一首，返回 (整首正文, 作者标签)；词库读不到就返回 None。
+
+    和 poetry_quote 一样按数据目录找「换一首」的记录，测试用 KINDLE_DESK_DATA 指到临时目录。
+    """
+    try:
+        import anthology
+        hit = anthology.pick(data_dir(), day)
+    except (ImportError, OSError, ValueError, TypeError, AttributeError):
+        return None
+    return (hit['text'], hit['label']) if hit else None
+
+
+# 当天可能取不到的两个来源：没有内容时它先退出轮换，屏上不会空着。
+DAILY_HITS = {'poetry': poetry_quote, 'anthology': anthology_poem}
+
+
 def custom_quotes():
     """data/quotes.txt 里的自定义语句；没有就用空元组。"""
     path = quote_file()
@@ -320,8 +341,11 @@ def enabled_sources(settings):
     settings = settings or {}
     if not any(key in settings for key in SOURCE_KEYS):
         return list(FALLBACK_SOURCES)
+    # 联网取句和内置诗词库默认都不勾：前者要联网，后者会让待机屏整块换成诗。老配置里
+    # 勾着「今日诗词」的，读取设置时已经换成了「整首诗词」（store.migrate_quote_anthology）。
     defaults = dict.fromkeys(SOURCE_KEYS, True)
     defaults['quote_src_poetry'] = False
+    defaults['quote_src_anthology'] = False
     return [name for key, _label, name, _hint in SOURCES if settings.get(key, defaults[key]) is not False] \
         or list(FALLBACK_SOURCES)
 
@@ -348,17 +372,17 @@ def quote_of_day(day=None, source='both', selected=(), festivals=()):
     """
     day = day or date.today()
     order = _source_order(source)
-    usable = [name for name in order if name != 'poetry' or poetry_quote(day)]
+    usable = [name for name in order if name not in DAILY_HITS or DAILY_HITS[name](day)]
     if not usable:
-        # 只勾了诗词又没缓存：退回哲学家——有出处的句子更像「一句诗」，
+        # 只勾了诗词又没取到：退回哲学家——有出处的句子更像「一句诗」，
         # 也比随手一句励志语更经得起天天看。
         order = list(FALLBACK_SOURCES)
         usable = ['philosophy']
     picked = usable[day.toordinal() % len(usable)]
-    if picked == 'poetry':
-        hit = poetry_quote(day)
+    if picked in DAILY_HITS:
+        hit = DAILY_HITS[picked](day)
         if hit: return hit
-        picked = next((name for name in usable if name != 'poetry'), 'philosophy')
+        picked = next((name for name in usable if name not in DAILY_HITS), 'philosophy')
     custom = custom_quotes()
     if picked == 'motivation' and not custom:
         for name in festivals or ():

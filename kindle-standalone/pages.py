@@ -19,8 +19,7 @@ def page(data,prefix,csrf,device=False,edit_id='',delete_id='',message='',new_da
         return '<form method="post" action="'+prefix+'/action">'+hidden('csrf',csrf)+hidden('revision',data['revision'])+hidden('action',action)+hidden('device','kindle' if device else '')
     body='<h1>我的日程</h1><p class="muted">保存在 Kindle 上，电脑关机后照常显示。</p>'
     if message: body+='<p class="notice">'+escape(message)+'</p>'
-    body+=form('display')+'<button type="submit">返回看板</button></form>'
-    body+='<p><a class="button secondary" href="'+prefix+'/todos'+suffix+'">待办事项</a></p>'
+    # 「返回看板 / 待办事项」按钮已由面板导航覆盖（手机端底部导航、桌面端顶部站名都可回首页），不再重复放。
     if not device:
         body+='<p class="muted">手机和电脑连同一 Wi-Fi，即可在这里管理。</p>'
     if delete_id:
@@ -57,7 +56,6 @@ def todo_page(data,prefix,csrf,device=False,edit_id='',delete_id='',message=''):
         return '<form method="post" action="'+prefix+'/action">'+hidden('csrf',csrf)+hidden('revision',data['revision'])+hidden('action',action)+hidden('device','kindle' if device else '')
     body='<h1>待办事项</h1><p class="muted">完成后保留在全部待办中；首页自动补上下一条。</p>'
     if message: body+='<p class="notice">'+escape(message)+'</p>'
-    body+=form('display')+'<button type="submit">返回看板</button><a class="button secondary" href="'+prefix+'/'+suffix+'">日程管理</a></form>'
     if delete_id:
         entry=next((e for e in data.get('todos',[]) if e['id']==delete_id),None)
         if entry:

@@ -20,7 +20,9 @@ URL = 'https://v1.jinrishici.com/all.json'
 # 测试用：指向本地桩服务，别去打扰线上接口。
 URL_ENV = 'KINDLE_POETRY_URL'
 TIMEOUT = 8
-MAX_LEN = 60
+# 只防接口返回整页错误文本之类的异常内容。以前硬截到 60 字，是因为那时只有一行可放；
+# 现在待机屏是多行排版，这个长度以内都能整句放下，再截就是把诗砍成半句。
+MAX_LEN = 400
 USER_AGENT = 'kindle-desk/1.0'
 # 待机屏是每天第一眼看到的东西，悼亡、挽歌这类先跳过（最多再要两次，见 app.refresh_poetry）。
 # 只拦明显不合适的，不按情绪筛——否则「愁」「孤」这类好句也被误伤。
@@ -38,7 +40,7 @@ def cache_path(root):
 
 
 def _clean(value, limit=MAX_LEN):
-    """压平空白、去掉控制字符，并限制长度——墨水屏一行放不下太长的句子。"""
+    """压平空白、去掉控制字符，长度只设一个防异常的上限（见 MAX_LEN）。"""
     text = ''.join(char for char in str(value or '') if char >= ' ' or char == '\t')
     return ' '.join(text.split())[:limit]
 

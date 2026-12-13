@@ -70,7 +70,7 @@ class Tests(unittest.TestCase):
             self.assertEqual(req('POST',prefix+'/action',values)[0],409)
             html=req('GET',prefix+'/?device=kindle')[1].decode()
             self.assertIn('&lt;script&gt;',html); self.assertNotIn('<script>',html)
-            self.assertIn('返回看板',html)
+            self.assertNotIn('返回看板',html); self.assertIn('本地管理',html)
             self.assertEqual(req('GET',prefix+'/frame.png')[1][:8],b'\x89PNG\r\n\x1a\n')
         finally: server.shutdown(); server.server_close(); thread.join()
     def test_offline_and_day_rollover(self):

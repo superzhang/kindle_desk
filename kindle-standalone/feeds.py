@@ -93,9 +93,12 @@ def _stamp(text):
         return int(parsedate_to_datetime(text).timestamp())
     except (TypeError, ValueError, IndexError):
         pass
-    for pattern in ('%Y-%m-%dT%H:%M:%S%z', '%Y-%m-%dT%H:%M:%SZ', '%Y-%m-%d %H:%M:%S'):
+    for pattern, default_tz in (('%Y-%m-%dT%H:%M:%S%z', None), ('%Y-%m-%dT%H:%M:%SZ', timezone.utc), ('%Y-%m-%d %H:%M:%S', TZ)):
         try:
-            return int(datetime.strptime(text, pattern).replace(tzinfo=TZ).timestamp())
+            parsed = datetime.strptime(text, pattern)
+            if parsed.tzinfo is None and default_tz is not None:
+                parsed = parsed.replace(tzinfo=default_tz)
+            return int(parsed.timestamp())
         except ValueError:
             continue
     return 0
@@ -106,8 +109,11 @@ def parse(payload, source):
     root = ET.fromstring(payload)
     items = []
     rows = root.iter('item')
-    if next(root.iter('entry'), None) is not None and next(root.iter('item'), None) is None:
-        rows = root.iter(ATOM + 'entry')
+    if next(root.iter('item'), None) is None:
+        if next(root.iter(ATOM + 'entry'), None) is not None:
+            rows = root.iter(ATOM + 'entry')
+        elif next(root.iter('entry'), None) is not None:
+            rows = root.iter('entry')
     for node in rows:
         def text(tag):
             found = node.find(tag)

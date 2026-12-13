@@ -121,9 +121,11 @@ def main():
     assert tidy['content'] == '山重水复疑无路， 柳暗花明又一村。', tidy['content']
     assert poetry.label(tidy) == '陆游《游山西村》'
     STATE['body'] = dict(content='甲' * 200, origin='', author='')
-    assert len(poetry.fetch(ROOT)['content']) == poetry.MAX_LEN, '超长诗句要截断'
+    assert poetry.fetch(ROOT)['content'] == '甲' * 200, '整首的长句要原样保留，不能再砍到 60 字'
+    STATE['body'] = dict(content='乙' * (poetry.MAX_LEN + 40), origin='', author='')
+    assert len(poetry.fetch(ROOT)['content']) == poetry.MAX_LEN, '异常返回才按上限截断'
     assert poetry.label(dict()) == '', '没有作者出处时标签应为空'
-    print('1 取词：字段解析、压平空白、超长截断、作者标签 OK')
+    print('1 取词：字段解析、压平空白、长句不砍、异常上限、作者标签 OK')
 
     # 2. 接口抽风要抛异常，别把错误当诗句
     STATE['body'] = None

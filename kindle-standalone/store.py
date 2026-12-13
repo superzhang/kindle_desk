@@ -68,16 +68,22 @@ DEFAULT_SETTINGS={
     'quote_src_motivation':True,
     'quote_src_philosophy':True,
     'quote_src_poetry':False,
+    'quote_src_anthology':False,   # 内置整首诗词；勾着「今日诗词」的老配置读取时自动换成它
     'quote_authors':'',
     # 待机画面按「显示什么」逐项勾选，默认日历/名言/待办都在，天气与室内环境也算常显示项。
     'standby_calendar':True,
     'standby_quote':True,
+    'standby_quote_source':'follow',   # 待机每日一句内容：follow 跟随每日一句 / quote 仅名言 / poem 仅诗词
     'standby_agenda':True,
     'standby_weather':True,
     'standby_home':True,
+    # 诗词版式（sleep_display=blocks）：横向天气带之下，内容区放哪个模块。
+    'standby_block_bottom':'quote',
 }
-BOOLEAN_SETTINGS={'news_wallstreetcn','news_eastmoney','news_xueqiu','news_yicai','standby_wifi','night_enabled','quote_enabled','quote_src_motivation','quote_src_philosophy','quote_src_poetry','standby_calendar','standby_quote','standby_agenda','standby_weather','standby_home'}
+BOOLEAN_SETTINGS={'news_wallstreetcn','news_eastmoney','news_xueqiu','news_yicai','standby_wifi','night_enabled','quote_enabled','quote_src_motivation','quote_src_philosophy','quote_src_poetry','quote_src_anthology','standby_calendar','standby_quote','standby_agenda','standby_weather','standby_home'}
 QUOTE_SOURCE_KEYS=('quote_src_motivation','quote_src_philosophy','quote_src_poetry')
+# 手机页「内容来源」勾选组提交的全部开关：三个老来源，加上后加的整首诗词。
+QUOTE_SWITCH_KEYS=QUOTE_SOURCE_KEYS+('quote_src_anthology',)
 # 旧版只有「内容」一个下拉，升级成三个开关时按原值铺开，别把诗词用户打回默认。
 QUOTE_SOURCE_LEGACY={'both':(1,1,0),'motivation':(1,0,0),'philosophy':(0,1,0),'poetry':(0,0,1)}
 
@@ -88,8 +94,22 @@ def migrate_quote_sources(settings):
     flags=QUOTE_SOURCE_LEGACY.get(str(settings.get('quote_source','both')),(1,1,0))
     for key,on in zip(QUOTE_SOURCE_KEYS,flags): settings[key]=bool(on)
     return settings
+
+def migrate_quote_anthology(settings):
+    """老配置勾着联网「今日诗词」的，换成内置的「整首诗词」；幂等，已有新键就跳过。
+
+    那个接口每次只给一首诗里的一句，屏上从来不是一首完整的诗。联网单句保留着，
+    想继续看的人在手机上再勾回来即可。
+    """
+    if 'quote_src_anthology' in settings: return settings
+    settings['quote_src_anthology']=settings.get('quote_src_poetry') in (True,'1','true','on')
+    if settings['quote_src_anthology']: settings['quote_src_poetry']=False
+    return settings
 # 四个首页槽位可放同一份模块清单：天气/待办/日程/面板类模块/留空。
 SLOT_CHOICES=('weather','home','todo','agenda','countdown','news','finance','general','rss','weibo','douyin','usage','photo','off')
+# 三块版式可放的模块；渲染与点击都按这份清单来。
+STANDBY_BLOCK_CHOICES=('agenda','quote','todo','countdown','indoor')
+STANDBY_BLOCK_LABELS=dict(agenda='今日及以后',quote='每日一句',todo='待办',countdown='倒数日',indoor='室内环境')
 CHOICE_SETTINGS={
     'time_format':('12','24'),
     'idle_minutes':(0,5,15,30,60),
@@ -97,7 +117,9 @@ CHOICE_SETTINGS={
     'full_refresh':(5,10,20,50),
     'panel_module':('finance','news','rss','weibo','douyin','usage','photo'),
     'module_interval':(15,30,60),
-    'sleep_display':('calendar','photo'),
+    'sleep_display':('calendar','photo','blocks'),
+    'standby_block_bottom':STANDBY_BLOCK_CHOICES,
+    'standby_quote_source':('follow','quote','poem'),
     'slot_top_left':SLOT_CHOICES,
     'slot_top_right':SLOT_CHOICES,
     'slot_middle':SLOT_CHOICES,
@@ -183,6 +205,7 @@ class Store:
             settings=result.setdefault('settings',{})
             if not isinstance(settings,dict): raise ValueError('设置文件格式不正确。')
             migrate_quote_sources(settings)
+            migrate_quote_anthology(settings)
             for key,default in DEFAULT_SETTINGS.items():
                 settings[key]=setting_value(key,settings.get(key,default))
             return result

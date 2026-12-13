@@ -3,13 +3,14 @@ import json,time
 from html import escape as e
 from urllib.parse import quote
 from datetime import datetime
-import pages,modules,layout,countdowns,quotes,poetry,homeassistant as ha
+import pages,modules,layout,countdowns,quotes,poetry,anthology,homeassistant as ha
+from store import STANDBY_BLOCK_CHOICES, STANDBY_BLOCK_LABELS
 from renderer import TZ
 
 CSS='''
-:root{color-scheme:light;--ink:#182521;--muted:#68756e;--green:#255b47;--line:#dce2d9;--paper:#f4f5ef}*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif}main{max-width:860px;margin:auto;padding:24px 20px 108px}a{color:var(--green);text-underline-offset:3px}h1{font-size:30px;line-height:1.2;letter-spacing:-.8px;margin:0 0 10px}h2{font-size:20px;margin:0 0 12px}h3{font-size:17px;margin:0 0 8px}p{margin:8px 0}.muted,small{font-size:13px;color:var(--muted)}.eyebrow{font-size:11px;letter-spacing:2px;font-weight:700;color:var(--green);margin-bottom:10px}.masthead{display:flex;align-items:center;justify-content:space-between;margin-bottom:28px}.brand{font-size:15px;font-weight:800;text-decoration:none;letter-spacing:.5px}.badge{font-size:12px;padding:5px 9px;border-radius:20px;background:#e4ebdf}.intro{margin:0 0 24px}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.card{background:#fff;border:1px solid var(--line);border-radius:18px;padding:20px;margin:14px 0;word-wrap:break-word;overflow-wrap:anywhere}.grid>.card{margin:0}.metric{font-size:30px;line-height:1.2;font-weight:700}.preview{display:flex;gap:22px;align-items:center}.preview img{width:132px;max-width:42%;border:8px solid #26312d;border-radius:9px;box-shadow:0 7px 16px #18252120}.preview>div{min-width:0}.section{margin:26px 0 13px}.title{font-size:18px;font-weight:700}.notice{background:#e4edde;border:1px solid #c9d8c3;border-radius:12px;padding:13px 15px;margin:16px 0}.error{background:#fff0ed;border-color:#e7c7bd;color:#7b382c}.button,button{display:inline-flex;justify-content:center;align-items:center;gap:8px;min-height:46px;padding:11px 17px;margin:8px 6px 0 0;border:1px solid var(--green);border-radius:11px;background:var(--green);color:white;text-decoration:none;font-family:inherit;font-size:15px;font-weight:600;line-height:1.4;cursor:pointer}.secondary{background:white;color:var(--green);border-color:var(--line)}.danger{background:#fff;color:#9d4031;border-color:#dfc6bd}
+:root{color-scheme:light;--ink:#182521;--muted:#68756e;--green:#255b47;--line:#dce2d9;--paper:#f4f5ef}*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif}main{max-width:860px;margin:auto;padding:24px 20px 108px}a{color:var(--green);text-underline-offset:3px}h1{font-size:30px;line-height:1.2;letter-spacing:-.8px;margin:0 0 10px}.row>.button,.row button{flex:none;white-space:nowrap}.row>div{min-width:0}.badge{white-space:nowrap}.section-nav{position:sticky;top:0;z-index:9;display:flex;gap:8px;overflow-x:auto;background:#fffffff5;backdrop-filter:blur(8px);padding:10px 2px;margin:0 -2px 16px;border-bottom:1px solid var(--line);-webkit-overflow-scrolling:touch;scrollbar-width:none}.section-nav::-webkit-scrollbar{display:none}.section-nav a{flex:none;font-size:13px;font-weight:600;color:var(--muted);text-decoration:none;padding:8px 14px;border-radius:20px;background:#fff;border:1px solid var(--line)}.section-nav a.active{color:#fff;background:var(--green);border-color:var(--green)}section[id]{scroll-margin-top:62px}section:target{animation:card-flash 1.8s ease-out 1}@keyframes card-flash{0%,70%{box-shadow:0 0 0 3px var(--green)}100%{box-shadow:0 0 0 0 transparent}}.poem-details{margin:10px 0}.poem-details summary{color:var(--green);font-weight:600;font-size:14px;cursor:pointer}h2{font-size:20px;margin:0 0 12px}h3{font-size:17px;margin:0 0 8px}p{margin:8px 0}.muted,small{font-size:13px;color:var(--muted)}.eyebrow{font-size:11px;letter-spacing:2px;font-weight:700;color:var(--green);margin-bottom:10px}.masthead{display:flex;align-items:center;justify-content:space-between;margin-bottom:28px}.brand{font-size:15px;font-weight:800;text-decoration:none;letter-spacing:.5px}.badge{font-size:12px;padding:5px 9px;border-radius:20px;background:#e4ebdf}.intro{margin:0 0 24px}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.card{background:#fff;border:1px solid var(--line);border-radius:18px;padding:20px;margin:14px 0;word-wrap:break-word;overflow-wrap:anywhere}.grid>.card{margin:0}.metric{font-size:30px;line-height:1.2;font-weight:700}.preview{display:flex;gap:22px;align-items:center}.preview img{width:132px;max-width:42%;border:8px solid #26312d;border-radius:9px;box-shadow:0 7px 16px #18252120}.preview>div{min-width:0}.section{margin:26px 0 13px}.title{font-size:18px;font-weight:700}.notice{background:#e4edde;border:1px solid #c9d8c3;border-radius:12px;padding:13px 15px;margin:16px 0}.error{background:#fff0ed;border-color:#e7c7bd;color:#7b382c}.button,button{display:inline-flex;justify-content:center;align-items:center;gap:8px;min-height:46px;padding:11px 17px;margin:8px 6px 0 0;border:1px solid var(--green);border-radius:11px;background:var(--green);color:white;text-decoration:none;font-family:inherit;font-size:15px;font-weight:600;line-height:1.4;cursor:pointer}.secondary{background:white;color:var(--green);border-color:var(--line)}.danger{background:#fff;color:#9d4031;border-color:#dfc6bd}
 .button:disabled,button:disabled{opacity:.42;cursor:not-allowed;filter:grayscale(.35)}
-.card>button[type=submit]{margin-top:18px}
+.card>button[type=submit]{margin-top:18px;width:100%;margin-right:0}
 .card-actions{display:flex;flex-wrap:wrap;gap:0}
 .card-actions form{display:flex;flex:1 1 auto;margin:0}
 .card-actions .button,.card-actions button{flex:1 1 auto;min-width:calc(50% - 6px)}
@@ -184,32 +185,39 @@ def module_page(app,prefix,message=''):
     body+='</section><a class="button secondary" href="'+prefix+'/photos">管理模块图片</a>'
     return shell('选择模块 · Kindle Desk',body,prefix,'modules',message)
 
-def setting_card(app,prefix,config,inner,save_label):
-    """一张卡片就是一个表单。改哪块存哪块，不必滑到页尾找唯一的保存按钮。"""
+def setting_card(app,prefix,config,inner,save_label,anchor=''):
+    """一张卡片就是一个表单。改哪块存哪块，不必滑到页尾找唯一的保存按钮。
+
+    anchor 是这张卡的锚点：提交后跳回 /settings#锚点，浏览器滚回这张卡并高亮一下，
+    用户不会在几百像素深的页面里丢位置。
+    """
     return (form(prefix,app.csrf,config['revision'],'settings')
-            +'<section class="card">'+inner
+            +(pages.hidden('card',anchor) if anchor else '')
+            +'<section class="card"'+(' id="'+anchor+'"' if anchor else '')+'>'+inner
             +'<button type="submit">'+save_label+'</button></section></form>')
 
 def settings_page(app,prefix,message=''):
     config=app.store.read(); settings=config['settings']; wifi,networks,busy,wifi_message=app.wifi_view()
     body='<div class="intro"><div class="eyebrow">A QUIETER DESK</div><h1>面板设置</h1><p class="muted">每张卡片单独保存，改哪块点哪块，不用滑到底部。</p></div>'
+    chips=(('time','时间与天气'),('display','待机显示'),('night','夜间'),('quote','每日一句'),('poetry','今日诗词'),('anthology','整首诗词'),('layout','首页布局'),('news','资讯来源'),('ha','传感器'),('wifi','Wi-Fi'),('status','设备'))
+    body+='<nav class="section-nav" aria-label="设置分区">'+''.join('<a href="#'+key+'">'+label+'</a>' for key,label in chips)+'</nav>'
     inner='<h2>天气与时间</h2>'+field('city','天气城市 · 留空按网络定位',config.get('city',''),extra='maxlength="80" placeholder="自动定位"')+select('time_format','时间格式',settings['time_format'],[('24','24 小时'),('12','12 小时')])+select('weather_interval','天气更新',settings['weather_interval'],[(15,'每 15 分钟'),(30,'每 30 分钟'),(60,'每小时')])
-    body+=setting_card(app,prefix,config,inner,'保存时间设置')
-    shown_rows=(('calendar','日历','整月格子，今天加重'),('quote','每日一句','顶部那句名言或今日诗词'),('agenda','今日及以后','待办里的日程列表'),('weather','天气','今明两天与当前温度'),('home','室内环境','温湿度、PM2.5 等传感器'))
+    body+=setting_card(app,prefix,config,inner,'保存时间设置','time')
+    shown_rows=(('calendar','日历','整月格子，今天加重'),('quote','每日一句','名言或诗词（可在上方单选）'),('agenda','今日及以后','待办里的日程列表'),('weather','天气','今明两天与当前温度'),('home','室内环境','温湿度、PM2.5 等传感器'))
     picks=''
     for key,name,hint in shown_rows:
         checked=' checked' if settings['standby_'+key] is True else ''
         picks+='<label><input type="checkbox" name="standby_shown" value="'+key+'"'+checked+'><span>'+e(name)+'<small>'+e(hint)+'</small></span></label>'
-    inner='<h2>墨水屏与待机</h2>'+select('full_refresh','消除残影 · 完整刷新',settings['full_refresh'],[(5,'每 5 次变化'),(10,'每 10 次变化'),(20,'每 20 次变化'),(50,'每 50 次变化')])+select('idle_minutes','无操作自动待机',settings['idle_minutes'],[(0,'关闭自动待机'),(5,'5 分钟'),(15,'15 分钟'),(30,'30 分钟'),(60,'60 分钟')])+select('standby_wifi','待机时 Wi-Fi',int(settings['standby_wifi']),[(1,'关闭，唤醒时恢复'),(0,'保持当前设置')])+select('sleep_display','待机画面',settings['sleep_display'],[('calendar','日历版式 · 按下面勾选绘制'),('photo','选中的图片')])
+    inner='<h2>墨水屏与待机</h2>'+select('full_refresh','消除残影 · 完整刷新',settings['full_refresh'],[(5,'每 5 次变化'),(10,'每 10 次变化'),(20,'每 20 次变化'),(50,'每 50 次变化')])+select('idle_minutes','无操作自动待机',settings['idle_minutes'],[(0,'关闭自动待机'),(5,'5 分钟'),(15,'15 分钟'),(30,'30 分钟'),(60,'60 分钟')])+select('standby_wifi','待机时 Wi-Fi',int(settings['standby_wifi']),[(1,'关闭，唤醒时恢复'),(0,'保持当前设置')])+select('sleep_display','待机画面',settings['sleep_display'],[('calendar','日历版式 · 按下面勾选绘制'),('blocks','诗词版式 · 天气横带 + 大幅诗词'),('photo','选中的图片')])+select('standby_block_bottom','诗词版式 · 内容模块',settings['standby_block_bottom'],[(c,STANDBY_BLOCK_LABELS[c]) for c in STANDBY_BLOCK_CHOICES])+select('standby_quote_source','待机每日一句内容',settings['standby_quote_source'],[('follow','跟随每日一句设置'),('quote','仅名言 · 励志与哲学家'),('poem','仅诗词 · 整首诗词 / 今日诗词')])
     inner+='<label style="margin-top:16px">待机屏上显示 · 勾选即显示</label><input type="hidden" name="standby_shown_present" value="1"><div class="picks">'+picks+'</div>'
-    inner+='<p class="muted">默认为日历、每日一句、待办、天气、室内环境全开。关掉日历后句子与日程会占满整屏；关掉每日一句则整块留给日历。番茄钟计时中保持唤醒，系统深度休眠期间画面静止。</p><a href="'+prefix+'/photos">选择待机图片</a>'
-    body+=setting_card(app,prefix,config,inner,'保存显示设置')
+    inner+='<p class="muted">默认为日历、每日一句、待办、天气、室内环境全开。关掉日历后句子与日程会占满整屏；关掉每日一句则整块留给日历。「诗词版式」忽略这里的勾选：日期头不变，天气横向铺一行，剩余空间全给内容模块（按上面下拉选择，默认当天的整首诗）；诗竖排、放不下自动转横排，天气可在待机显示里关掉让诗更大。番茄钟计时中保持唤醒，系统深度休眠期间画面静止。</p><a href="'+prefix+'/photos">选择待机图片</a>'
+    body+=setting_card(app,prefix,config,inner,'保存显示设置','display')
     inner='<h2>夜间自动熄屏</h2><p class="muted">到点自动进入待机，早上到时间自动回到看板。设备会随系统一起休眠，比整夜亮屏省电。</p>'+select('night_enabled','开关',int(settings['night_enabled']),[(1,'开启'),(0,'关闭')])+field('night_start','熄屏时间',settings['night_start'],kind='time')+field('night_end','回到看板时间',settings['night_end'],kind='time')+'<p class="muted">夜间被手动唤醒后，会先给 10 分钟再判断，不会刚点两下就睡回去。</p>'
-    body+=setting_card(app,prefix,config,inner,'保存夜间设置')
+    body+=setting_card(app,prefix,config,inner,'保存夜间设置','night')
     chosen_authors=[part for part in str(settings.get('quote_authors') or '').split(',') if part]
     sources=quotes.enabled_sources(settings)
-    today_text,today_author=quotes.quote_of_day(None,sources,chosen_authors,())
-    inner='<h2>每日一句</h2><p class="muted">待机日历和看板顶部的那一行。同一天始终同一句，过零点自动换。下面勾几个来源就轮着来、一天一换；一个都不勾按励志与哲理混合算，要整句不显示请用上面的「显示」。</p>'
+    today_text,today_author=quotes.quote_of_day(datetime.now(TZ).date(),sources,chosen_authors,())
+    inner='<h2>每日一句</h2><p class="muted">待机屏和看板顶部的那一句。同一天始终同一句，过零点自动换。下面勾几个来源就轮着来、一天一换；一个都不勾按励志与哲理混合算，要整句不显示请用上面的「显示」。「整首诗词」是每天一首完整的诗，「今日诗词」联网取的只是一首诗里的一句。</p>'
     inner+=select('quote_enabled','显示',int(settings['quote_enabled']),[(1,'显示'),(0,'不显示')])
     inner+='<label style="margin-top:16px">内容来源 · 勾几个就轮着来</label>'
     inner+='<input type="hidden" name="quote_src_present" value="1"><div class="picks">'
@@ -220,8 +228,11 @@ def settings_page(app,prefix,message=''):
     inner+='<input type="hidden" name="quote_authors_present" value="1"><div class="picks">'
     for key,name,book in quotes.author_names():
         inner+='<label><input type="checkbox" name="quote_authors" value="'+e(key)+'"'+(' checked' if key in chosen_authors else '')+'><span>'+e(name)+'<small>'+e(book)+'</small></span></label>'
-    inner+='</div><p class="muted">今天：'+e(today_text+(('　——'+today_author) if today_author else ''))+'</p>'
-    body+=setting_card(app,prefix,config,inner,'保存每日一句')
+    # 今天这一句：整首诗很长，卡片里只露第一行，全文在下面「整首诗词」卡片里。
+    today_lines=today_text.split('\n')
+    preview=today_lines[0]+('…' if len(today_lines)>1 else '')
+    inner+='</div><p class="muted">今天：'+e(preview+(('　——'+today_author) if today_author else ''))+'</p>'
+    body+=setting_card(app,prefix,config,inner,'保存每日一句','quote')
     cached=poetry.load(poetry.cache_path(app.data))
     today=datetime.now(TZ).date().isoformat()
     fresh=bool(cached) and cached.get('date')==today
@@ -235,18 +246,37 @@ def settings_page(app,prefix,message=''):
         body+='<p class="muted">'+e(poetry.label(cached)+(' · '+cached['category'] if cached.get('category') else ''))+'</p>'
     else:
         body+='<p class="notice">还没有缓存。在上面「内容来源」里勾上「今日诗词」后，Kindle 联网时会自动取一句。</p>'
-    body+=form(prefix,app.csrf,config['revision'],'poetry_refresh')+'<button class="secondary" type="submit">换一句诗词</button></form>'
+    body+=form(prefix,app.csrf,config['revision'],'poetry_refresh')+pages.hidden('card','poetry')+'<button class="secondary" type="submit">换一句诗词</button></form>'
+    body+='</section>'
+    total=anthology.count()
+    poem=anthology.pick(app.data,datetime.now(TZ)) if total else None
+    body+='<section class="card" id="anthology"><div class="row"><h2>整首诗词 · 离线</h2><span class="badge">'+e('共 %d 首'%total if total else '词库读不到')+'</span></div>'
+    body+='<p class="muted">随程序自带的唐诗三百首、宋词三百首，按日期每天一首、整首显示，不联网。诗长的时候待机屏上的天气会自动让位，不会砍掉半首；「换一首」只在当天有效，明天回到按日期排的那首。</p>'
+    if not poem:
+        body+='<p class="notice">诗词库文件缺失或损坏，这一路暂时不可用；重新同步一次程序即可恢复。</p>'
+    else:
+        if 'anthology' not in sources:
+            body+='<p class="notice">在上面「内容来源」里勾上「整首诗词」后，待机屏和看板顶部才会显示。</p>'
+        poem_lines=poem['text'].split('\n')
+        if len(poem_lines)>8:
+            # 长诗不整首铺开（石鼓歌有 33 行，会把卡片撑到五屏）：露开头，其余折叠
+            body+='<p style="white-space:pre-line">'+e('\n'.join(poem_lines[:4]))+'</p>'
+            body+='<details class="poem-details"><summary>展开余下 '+str(len(poem_lines)-4)+' 行</summary><p style="white-space:pre-line">'+e('\n'.join(poem_lines[4:]))+'</p></details>'
+        else:
+            body+='<p style="white-space:pre-line">'+e(poem['text'])+'</p>'
+        body+='<p class="muted">'+e(poem['label'])+' · 第 %d / %d 首'%(poem['index']+1,poem['total'])+(' · 今天已换过 %d 次'%poem['skipped'] if poem['skipped'] else '')+'</p>'
+        body+=form(prefix,app.csrf,config['revision'],'anthology_next')+pages.hidden('card','anthology')+'<button class="secondary" type="submit">换一首</button></form>'
     body+='</section>'
     options=[(key,layout.LABELS[key]) for key in layout.MODULES]
     inner='<h2>首页布局</h2><p class="muted">四个位置可以放任意内容（天气、室内环境、待办、日程、倒数日、金融资讯、综合新闻、RSS、微博热搜、抖音热搜、AI 用量、我的图片）；同一项只能放一处，重复时只保留靠前的。想只留一两块，其余选「留空」。</p>'
     for key,label in (('slot_top_left','左上'),('slot_top_right','右上'),('slot_middle','中间'),('slot_bottom','底部')):
         inner+=select(key,label,settings[key],options)
     inner+='<p class="muted">完整视图（微博/抖音双列、额度、图片）放在「中间」时最完整；放在其它位置显示紧凑列表，点一下可看全屏。</p>'
-    body+=setting_card(app,prefix,config,inner,'保存布局')
+    body+=setting_card(app,prefix,config,inner,'保存布局','layout')
     inner='<h2>新闻来源</h2><p class="muted">四个来源会合并成一条时间线，关掉不看的即可。华尔街见闻与东方财富只取 AI 相关，雪球取热帖，第一财经取要闻。</p>'
     for key,label in layout.NEWS_SOURCES:
         inner+=select(key,label,int(settings.get(key,True)),[(1,'开启'),(0,'关闭')])
-    body+=setting_card(app,prefix,config,inner,'保存资讯来源')
+    body+=setting_card(app,prefix,config,inner,'保存资讯来源','news')
     config_ha=app.home_config(); home_state=app.state.get('home') or {}
     readings=[]
     for key,label,unit in ha.FIELDS:
@@ -256,22 +286,22 @@ def settings_page(app,prefix,message=''):
     body+='<section class="card" id="ha"><div class="row"><h2>室内环境 · Home Assistant</h2><span class="badge">'+e(status)+'</span></div>'
     body+='<p class="muted">只读取传感器，不会开关任何设备，数据只在你家局域网里。地址形如 http://192.168.2.10:8123；令牌在 HA 的「用户资料 → 安全 → 长期访问令牌」里生成。实体名可以留空，留空的项不会显示。</p>'
     if home_state.get('error'): body+='<p class="notice error">'+e(home_state['error'])+'</p>'
-    body+=form(prefix,app.csrf,config['revision'],'ha_save')
+    body+=form(prefix,app.csrf,config['revision'],'ha_save')+pages.hidden('card','ha')
     body+=field('ha_url','HA 地址',config_ha['url'],extra='maxlength="120" placeholder="http://192.168.2.10:8123"')
     body+=field('ha_token','长期访问令牌 · 留空保持不变','','password','autocomplete="new-password" maxlength="512" placeholder="'+('已保存，留空不修改' if config_ha['token'] else 'eyJ0eXAiOiJKV1Qi…')+'"')
     for key,label,_ in ha.FIELDS:
         body+=field('ha_'+key,label+' 实体',config_ha['entities'].get(key,''),extra='maxlength="60" placeholder="sensor.living_room_'+key+'"')
     body+='<p class="muted">温度填 °C 类传感器，PM2.5 填 μg/m³，CO₂ 填 ppm；单位会按 HA 里的原始单位显示。</p><button type="submit">保存并读取</button></form>'
     if config_ha['url']:
-        body+=form(prefix,app.csrf,config['revision'],'ha_clear')+'<button class="danger" type="submit">断开并删除令牌</button></form>'
+        body+=form(prefix,app.csrf,config['revision'],'ha_clear')+pages.hidden('card','ha')+'<button class="danger" type="submit">断开并删除令牌</button></form>'
     body+='</section>'
     body+='<section class="card" id="wifi"><h2>Wi-Fi</h2><p>当前网络 · '+e(wifi.get('ssid') or '未连接')+'</p><p class="muted">'+e(wifi_message or wifi.get('message') or '')+'</p>'
     if app.wifi:
-        body+=form(prefix,app.csrf,config['revision'],'wifi_scan')+'<button class="secondary"'+(' disabled' if busy else '')+'>扫描网络</button><a class="button secondary" href="'+prefix+'/settings">刷新状态</a></form>'
+        body+=form(prefix,app.csrf,config['revision'],'wifi_scan')+pages.hidden('card','wifi')+'<button class="secondary"'+(' disabled' if busy else '')+'>扫描网络</button><a class="button secondary" href="'+prefix+'/settings">刷新状态</a></form>'
         if networks: body+='<p class="muted">附近网络：'+e(' / '.join(row.get('ssid','') for row in networks[:8]))+'</p>'
-        body+=form(prefix,app.csrf,config['revision'],'wifi_connect')+field('ssid','网络名称 SSID','',extra='required maxlength="32" autocomplete="off"')+field('password','Wi-Fi 密码 · 开放网络留空','','password','autocomplete="new-password" maxlength="63"')+'<p class="muted">切换网络会断开本页，请让手机连接新网络后重新扫码。</p><button'+(' disabled' if busy else '')+'>连接网络</button></form>'
+        body+=form(prefix,app.csrf,config['revision'],'wifi_connect')+pages.hidden('card','wifi')+field('ssid','网络名称 SSID','',extra='required maxlength="32" autocomplete="off"')+field('password','Wi-Fi 密码 · 开放网络留空','','password','autocomplete="new-password" maxlength="63"')+'<p class="muted">切换网络会断开本页，请让手机连接新网络后重新扫码。</p><button'+(' disabled' if busy else '')+'>连接网络</button></form>'
     else: body+='<p class="muted">电脑预览时不操作无线网络。</p>'
-    body+='</section><section class="card"><h2>设备状态</h2><p class="muted">电源键通道：'+e(app.power.diagnostics()['backend'] if app.power else '待设备启动')+'</p>'+form(prefix,app.csrf,config['revision'],'standby')+'<button class="secondary">立即待机</button></form><p class="muted">待机会断开连接，之后按 Kindle 电源键唤醒。</p></section>'
+    body+='</section><section class="card" id="status"><h2>设备状态</h2><p class="muted">电源键通道：'+e(app.power.diagnostics()['backend'] if app.power else '待设备启动')+'</p>'+form(prefix,app.csrf,config['revision'],'standby')+pages.hidden('card','status')+'<button class="secondary">立即待机</button></form><p class="muted">待机会断开连接，之后按 Kindle 电源键唤醒。</p></section>'
     return shell('设置 · Kindle Desk',body,prefix,'settings',message)
 
 def photos_page(app,prefix,message=''):
@@ -295,6 +325,23 @@ def photos_page(app,prefix,message=''):
     return shell('图片库 · Kindle Desk',body,prefix,'modules',message)
 
 SCRIPT=r'''"use strict";
+// 提交瞬间禁用按钮：本地局域网虽然快，连点两下仍会撞上修订号冲突。
+document.addEventListener('submit',event=>{
+ const button=event.submitter||event.target.querySelector('button[type=submit],button:not([type])');
+ if(button) setTimeout(()=>{button.disabled=true;},0);
+},{capture:true});
+// 设置页的分区导航：滚动时高亮当前所在分区。
+const chipNav=document.querySelector('.section-nav');
+if(chipNav){
+ const links=[...chipNav.querySelectorAll('a')];
+ const sections=links.map(a=>document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1)))).filter(Boolean);
+ const paint=()=>{
+  const y=window.scrollY+90; let current=sections[0];
+  for(const section of sections){ if(section.offsetTop<=y) current=section; }
+  links.forEach(a=>a.classList.toggle('active',current && a.getAttribute('href')==='#'+current.id));
+ };
+ document.addEventListener('scroll',paint,{passive:true}); paint();
+}
 const upload=document.getElementById('photo-upload');
 if(upload) upload.addEventListener('submit',async event=>{
  event.preventDefault(); const button=upload.querySelector('button');const status=document.getElementById('upload-status');

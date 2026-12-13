@@ -9,6 +9,7 @@
 | qrcode 7.4.2 | [python-qrcode](https://github.com/lincolnloop/python-qrcode)，BSD | `vendor/qrcode-7.4.2.dist-info/LICENSE` |
 | pypng 0.20220715.0 | [PyPNG](https://gitlab.com/drj11/pypng)，MIT | `vendor/pypng-0.20220715.0.dist-info/LICENCE` |
 | typing_extensions 4.7.1 | [typing_extensions](https://github.com/python/typing_extensions)，PSF | `vendor/typing_extensions-4.7.1.dist-info/LICENSE` |
+| 唐诗三百首、宋词三百首文本 | [chinese-poetry](https://github.com/chinese-poetry/chinese-poetry)，MIT，Copyright (c) 2016 JackeyGao；转为简体、去除重复与校勘方括号，只保留能在待机屏整首显示的篇目 | `kindle-standalone/poems.json` 文件头内含完整 MIT 声明 |
 | 农历、节气离线表 | 由 [lunar-python 1.4.8](https://github.com/6tail/lunar-python) 生成，MIT | `renderer.py` 数据表附近包含来源和完整 MIT 声明 |
 | CA 根证书包 | [curl CA Extract / Mozilla](https://curl.se/docs/caextract.html)，Mozilla 证书数据，MPL 2.0 | `assets/cacert.pem` 内含来源说明 |
 

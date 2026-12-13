@@ -5,8 +5,9 @@ ROOT=Path(__file__).resolve().parent
 # 运行期必需的程序文件。install.py 与 sync_standalone.py 都以这份为准再补上
 # updater.py 和两个 shell 入口，避免新增模块时三处清单各漏一个。
 # updater.py 自己不在这里：无线更新途中替换更新器本身风险太大，留给 USB。
+# poems.json 是内置诗词库（anthology.py 读它），缺了「整首诗词」这一路就没有内容，所以也算运行期必需。
 CORE=('app.py','renderer.py','layout.py','pages.py','store.py','native_input.py',
-      'device_control.py','modules.py','quotes.py','poetry.py','countdowns.py',
+      'device_control.py','modules.py','quotes.py','poetry.py','anthology.py','poems.json','countdowns.py',
       'feeds.py','homeassistant.py','phone.py')
 MAX_PACKAGE=4*1024*1024
 MAX_EXPANDED=8*1024*1024

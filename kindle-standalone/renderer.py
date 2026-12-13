@@ -5,6 +5,7 @@ from bisect import bisect_right
 import math, calendar, os
 from PIL import Image,ImageDraw,ImageFont
 from quotes import enabled_sources, quote_of_day
+from store import STANDBY_BLOCK_CHOICES, STANDBY_BLOCK_LABELS
 import countdowns, homeassistant, layout
 ROOT=Path(__file__).resolve().parent
 FONT_ASSETS=Path(os.environ.get('KINDLE_PREFLIGHT_ASSETS',str(ROOT/'assets')))
@@ -538,7 +539,7 @@ def weather_name(code):
     if code in (95,96,99): return '雷雨'
     return '天气待更新'
 
-@lru_cache(maxsize=32)
+@lru_cache(maxsize=16)
 def font(size,bold=False,numeric=False):
     name='SourceHanSansCN-Bold.otf' if bold else 'SourceHanSansCN-Regular.otf'
     # Older personal installations keep working until fonts are migrated over USB.
@@ -612,59 +613,159 @@ def quote_setting(settings):
     selected=[part for part in str(settings.get('quote_authors') or '').split(',') if part]
     return settings.get('quote_enabled',True) is not False,sources,selected
 
-def draw_quote_block(draw,text,author,cx,top,width,size=27,max_lines=2):
-    """待机大幅名言：句子居中、最多两行，作者单独一行小字收尾。返回块底边 y。"""
-    while size>18 and len(wrap_lines(text,size,width,no_lead=True))>max_lines: size-=1
-    lines=wrap_lines(text,size,width,no_lead=True)[:max_lines]
-    line_h=size+11
-    y=top
-    for line in lines:
-        draw.text((cx,y),line,font=font(size),fill=0,anchor='mt')
-        y+=line_h
+def quote_line_step(size):
+    """诗行步进：常规字号沿用 +11，大字号按比例加行距免得行间发挤。"""
+    return size+max(11,round(size*0.32))
+
+def quote_attr_size(size):
+    """署名行字号：随正文大字号温和放大（16..20），长诗小字仍为 16。"""
+    return min(20,max(16,round(size*0.4)))
+
+def quote_attr_height(size):
+    return quote_attr_size(size)+11
+
+def draw_attribution(draw,cx,y,author,width,body_size=16):
+    """诗句下面的署名行「——作者《题目》」。题目极长（白居易那首五十多字的题目）时按宽度收尾。"""
     if author:
-        draw.text((cx,y+1),'——'+author,font=font(16),fill=95,anchor='mt')
-        y+=27
+        attr_size=quote_attr_size(body_size)
+        draw.text((cx,y+1),'——'+fit_text(draw,author,attr_size,width-attr_size*2),font=font(attr_size),fill=95,anchor='mt')
+
+def quote_block_fit(text,width,size=30,max_lines=2,minimum=22):
+    """一句话的老排法：居中、最多 max_lines 行，太长先降字号。返回 (字号, 每行里的句)。
+
+    缩到 minimum 号还是超过 max_lines 行就返回 None——再往下缩字既小又要把句子从中间折断，
+    不如交给 fit_complete 按句去排。
+    """
+    while size>minimum and len(wrap_lines(text,size,width,no_lead=True))>max_lines: size-=1
+    lines=balanced_wrap(text,size,width) if '\n' not in str(text) else wrap_lines(text,size,width,no_lead=True)
+    return (size,[(line,) for line in lines]) if len(lines)<=max_lines else None
+
+@lru_cache(maxsize=64)
+def fit_complete(text,width,height,max_size,comfort,floor,allow_clauses=True):
+    """给一整首诗或名言找放得下的方案：(字号, 行)，每行是落在这一行的几句；全都放不下返回 None。
+
+    从大字号往下试。先按诗库原有的断行（一联一行）排，空间充裕且按逗号拆句能换来明显更大
+    字号时（如七言绝句拆成四行），优先用更大字号填满留白；单段名言名句一行放不下或字太小
+    时允许自动折行（并均衡各行字数）换取更大字号；长诗放不下再把多句并进一行——用行数换字号。
+    height 是扣掉默认作者行（27px）以后留给诗的高度。
+    """
+    def fits(rows,size):
+        return len(rows)*quote_line_step(size)+(quote_attr_height(size)-27)<=height
+    def max_for_lines(count,hi,lo):
+        while hi>=lo and count*quote_line_step(hi)+(quote_attr_height(hi)-27)>height: hi-=1
+        return hi
+    def search(measure,lo,hi,require_clean=False):
+        """单调二分找放得下的最大字号，避免长诗逐号反复量字拖慢 Kindle。"""
+        hit=None
+        while lo<=hi:
+            mid=(lo+hi)//2
+            rows,clean=measure(mid)
+            if fits(rows,mid) and (not require_clean or clean):
+                hit=(mid,tuple(rows)); lo=mid+1
+            else:
+                hi=mid-1
+        return hit
+    # 算一次最少行数下界：不并排时行数不会少于诗句数，逗号拆句不会少于分句数。
+    units=_poem_units(text)
+    min_wrap=len(units)
+    is_prose='\n' not in str(text)
+    has_clause=any(ch in text for ch in '，：')
+    min_clause=sum(sum(u.count(ch) for ch in '，：')+1-(1 if u and u[-1] in '，：' else 0) for u in units) if has_clause else min_wrap
+    tried=set()
+    for packed,lowest in ((False,comfort),(True,comfort),(True,floor),(False,floor)):
+        if (packed,lowest) in tried: continue
+        tried.add((packed,lowest))
+        if packed:
+            hit=search(lambda s:(pack_rows(text,s,width),True),lowest,max_size)
+            if hit: return hit
+            continue
+        hi=max_for_lines(min_wrap,max_size,lowest)
+        clean_hit=search(lambda s:wrap_rows(text,s,width),lowest,hi,require_clean=True) if hi>=lowest else None
+        if allow_clauses and has_clause and lowest==comfort:
+            target=(clean_hit[0]+4) if clean_hit else lowest
+            clause_hi=max_for_lines(min_clause,max_size,target)
+            if clause_hi>=target:
+                clause_hit=search(lambda s:clause_rows(text,s,width),target,clause_hi,require_clean=True)
+                if clause_hit: clean_hit=clause_hit
+        # 单段名言名句：一行硬塞会缩得很小，允许按宽自动换行（均衡每行字数）换取更大字号。
+        if is_prose and lowest==comfort:
+            target=(clean_hit[0]+6) if clean_hit else lowest
+            if target<=max_size:
+                prose_hit=search(lambda s:([(line,) for line in wrap_lines(text,s,width,no_lead=True)],True),target,max_size)
+                if prose_hit:
+                    size=prose_hit[0]
+                    return size,tuple((line,) for line in balanced_wrap(text,size,width))
+        if clean_hit: return clean_hit
+        if hi>=lowest:
+            best=search(lambda s:wrap_rows(text,s,width),lowest,hi,require_clean=False)
+            if best: return best
+    return None
+
+def draw_quote_rows(draw,rows,size,author,cx,top,width,center=True,bottom=None):
+    """按方案画整首诗：每行居中，行内各句留一点间隔排开，作者一行小字收尾。返回块底边 y。
+
+    默认在 top..bottom 之间垂直居中；下面还跟着日程时传 center=False，从 top 往下排，
+    别把空白留在中间。
+    """
+    step=quote_line_step(size)
+    attr_h=quote_attr_height(size) if author else 0
+    total=len(rows)*step+attr_h
+    y=top+max(0,round((bottom-top-total)/2)) if center else top
+    face=font(size)
+    for row in rows:
+        if len(row)==1:
+            draw.text((cx,y),row[0],font=face,fill=0,anchor='mt')
+        else:
+            gap=round(size*0.55)
+            widths=[_MEASURE.textlength(part,font=face) for part in row]
+            x=cx-(sum(widths)+gap*(len(row)-1))/2
+            for part,wide in zip(row,widths):
+                draw.text((x,y),part,font=face,fill=0,anchor='lt')
+                x+=wide+gap
+        y+=step
+    if author: draw_attribution(draw,cx,y,author,width,size); y+=attr_h
     return y
 
-def quote_fit(text,width,height=None,max_size=30,min_size=18):
-    """整句不截断地排进 width：从大字号往下试，先找「一句一行、高度也够」的那档。
+def cut_row(row,size,width):
+    """截断出来的末行：留到这一行还放得下的那一句为止，句尾收一个省略号。
 
-    height 为 None 时只看行数（用来判断「两行能不能装下」）。一路都撑不下
-    ——只可能是长段落——才在矮一档的版式里砍尾行加省略号。
+    直接在排满的行尾加省略号会撑破行宽、顶出版心，所以宁可整句往下去，收到放得下为止。
     """
-    gap=11
-    first=None
-    for size in range(max_size,min_size-1,-1):
-        lines,clean=wrap_poem(text,size,width)
-        if height is not None and len(lines)*(size+gap)>height: continue
-        if clean: return size,lines
-        if first is None: first=(size,lines)
-    if first is None:
-        size=max_size; first=(size,wrap_poem(text,size,width)[0])
-    size,lines=first
-    if height is not None and len(lines)*(size+gap)>height:
-        room=max(1,height//(size+gap))
-        if len(lines)>room:
-            lines=lines[:room]
-            lines[-1]=fit_text(_MEASURE,lines[-1],size,max(1,width-size))+'…'
-    return size,lines
+    face=font(size); gap=round(size*0.55)
+    while row:
+        used=sum(_MEASURE.textlength(part,font=face) for part in row[:-1])+gap*(len(row)-1)
+        cut=fit_text(_MEASURE,row[-1]+'…',size,width-used)
+        if cut: return row[:-1]+(cut,)
+        row=row[:-1]
+    return ('…',)
 
-def draw_quote_full(draw,text,author,cx,top,bottom,width,max_size=40,min_size=18):
-    """整句独占版式：字号按长度自适，整块在 top..bottom 之间垂直居中，不截行。
+def draw_quote_complete(draw,text,author,cx,top,bottom,width,max_size=34,comfort=18,floor=12,center=True):
+    """整首上屏：一句一行放不下就多句并排，再不行缩到 floor 号，绝不砍尾行。
 
-    日历让位给整句时用它——宁可少看一个月，也别把诗砍掉后半句。
+    只有连 floor 号并排都放不下的超长段落才退回截断（末行收省略号）。返回块底边 y。
     """
-    if not text: return top
-    author_h=27 if author else 0
-    size,lines=quote_fit(text,width,(bottom-top)-author_h-6,max_size,min_size)
-    y=top+max(0,(bottom-top-(len(lines)*(size+11)+author_h))//2)
-    for line in lines:
-        draw.text((cx,y),line,font=font(size),fill=0,anchor='mt')
-        y+=size+11
-    if author:
-        draw.text((cx,y+1),'——'+author,font=font(16),fill=95,anchor='mt')
-        y+=27
-    return y
+    plan=fit_complete(text,width,(bottom-top)-(27 if author else 0)-6,max_size,comfort,floor)
+    if not plan:
+        # 尽量少砍：用保底字号并排排，放得下几行留几行。
+        rows=pack_rows(text,floor,width)
+        room=max(1,((bottom-top)-(27 if author else 0)-6)//(floor+11))
+        if len(rows)>room:
+            rows=rows[:room]
+            rows[-1]=cut_row(rows[-1],floor,width)
+        plan=floor,rows
+    size,rows=plan
+    return draw_quote_rows(draw,rows,size,author,cx,top,width,center,bottom)
+
+def inline(text):
+    """一行里用的句子：诗库按联、按阙换了行，一行放不下这么多行，先把它们接回去。"""
+    return ''.join(str(text or '').splitlines())
+
+def quote_one_line(draw,text,author,width=540,size=16,minimum=13):
+    """这句能不能在一行里完整放下：不缩到 minimum 号以下，也不截成省略号。"""
+    author_face=font(max(11,size-3))
+    suffix=('——'+author) if author else ''
+    suffix_w=(draw.textlength(suffix,font=author_face)+10) if suffix else 0
+    return draw.textlength(inline(text),font=font(minimum))<=width-suffix_w
 
 def draw_month_grid(draw,current,by_day,weeks,top,bottom,weekday_y,weekday_size=18,day_size=22,title_size=12,title_ratio=0.667,title_lines=1,title_width=67):
     """月份网格：格子高度由 top/bottom 与周数均分，窄格子与通栏格子共用这一套。
@@ -718,18 +819,28 @@ def standby_weather_blocks(state,current,time_format='24'):
     if c:
         at=parsed_time(state.get('weather_at'))
         low,high=pick('temperature_2m_min',0),pick('temperature_2m_max',0)
+        sub_parts=[]
+        if c.get('apparent_temperature') is not None:
+            sub_parts.append('体感 '+num(c.get('apparent_temperature'),'°'))
+        if c.get('relative_humidity_2m') is not None:
+            sub_parts.append('湿度 '+num(c.get('relative_humidity_2m'),'%'))
+        if not sub_parts and low is not None and high is not None:
+            sub_parts.append('低温 '+num(low,'°')+' · 高温 '+num(high,'°'))
         blocks.append(dict(label='今天',code=c.get('weather_code'),
                            big=num(c.get('temperature_2m'),'°'),
                            word=weather_name(c.get('weather_code')),
                            span='' if low is None or high is None else num(low,'°')+'~'+num(high,'°'),
-                           hint=clock_text(at,time_format) if at else ''))
+                           hint=clock_text(at,time_format) if at else '',
+                           sub=' · '.join(sub_parts)))
     if len(daily.get('time') or [])>1:
         low,high=pick('temperature_2m_min',1),pick('temperature_2m_max',1)
         code=pick('weather_code',1); rain=pick('precipitation_probability_max',1)
         if high is not None:
+            sub='' if low is None else '低温 '+num(low,'°')+' · 高温 '+num(high,'°')
             blocks.append(dict(label='明天',code=code,big=num(high,'°'),word=weather_name(code),
                                span='' if low is None or high is None else num(low,'°')+'~'+num(high,'°'),
-                               hint='降水 '+num(rain,'%') if rain is not None else ''))
+                               hint='降水 '+num(rain,'%') if rain is not None else '',
+                               sub=sub))
     return blocks
 
 def standby_home_line(state):
@@ -746,24 +857,139 @@ def standby_home_line(state):
     if air: parts.append(air)
     return ' · '.join(parts)
 
+def standby_home_parts(state):
+    """撕页待机顶栏右侧的室内环境块：主值放温度，副行放湿度与空气结论。"""
+    home=state.get('home') if isinstance(state.get('home'),dict) else {}
+    values=home.get('values') if isinstance(home.get('values'),dict) else {}
+    if not values: return '',''
+    temp=values.get('temp') or {}; humidity=values.get('humidity') or {}
+    if not (temp.get('ok') or humidity.get('ok')): return '',''
+    air=homeassistant.air_grade(values)
+    air_label=('空气'+air) if len(air)==1 else air
+    if temp.get('ok'):
+        main=homeassistant.fmt('temp',temp.get('value'))+str(temp.get('unit') or '°')
+        parts=[]
+        if humidity.get('ok'): parts.append('湿度 '+homeassistant.fmt('humidity',humidity.get('value'))+'%')
+        if air_label: parts.append(air_label)
+        return main,' · '.join(parts)
+    main=homeassistant.fmt('humidity',humidity.get('value'))+'%'
+    return main,' · '.join(part for part in ('相对湿度',air_label) if part)
+
+def draw_standby_env_large(d,blocks,x0,x1,top,bottom):
+    """无日历无待办时的纵向对称大双栏天气：大图标+大温度在上，天气词温差与体感细节在下。"""
+    blocks=[block for block in (blocks or []) if block]
+    if not blocks or bottom-top<180: return
+    count=len(blocks)
+    gap=28
+    col_w=(x1-x0-(count-1)*gap)/count
+    content_h=214
+    y_top=top+max(0,round((bottom-top-content_h)/2))
+    if count>1:
+        mid=round((x0+x1)/2)
+        d.line((mid,y_top+4,mid,y_top+content_h+20),fill=205,width=1)
+    icon_scale=1.24
+    for index,block in enumerate(blocks):
+        bx=round(x0+index*(col_w+gap))
+        rx=round(bx+col_w)
+        if block.get('label'):
+            d.text((bx,y_top),block['label'],font=font(20,True),fill=0,anchor='lt')
+        if block.get('hint'):
+            d.text((rx,y_top+4),fit_text(d,block['hint'],15,col_w-64),font=font(15),fill=95,anchor='rt')
+        y_hero=y_top+43
+        tx=bx
+        iw=0
+        if block.get('code') is not None:
+            code=block['code'] if isinstance(block['code'],int) else -1
+            ink_l=8 if code in (0,1,2) else 19
+            ink_r=70 if code==0 else 88
+            ink_t=3 if code in (0,1,2) else 26
+            ink_b=65 if code==0 else (67 if code<51 else 87)
+            iw=round((ink_r-ink_l)*icon_scale)
+            ih=round((ink_b-ink_t)*icon_scale)
+            # 按不同天气图形的实际高度与主温度(约 58px 墨迹高)对齐，雨雪不压到下方文字。
+            iy_ink=y_hero+3 if code>=51 else y_hero+(58-ih)//2
+            icon(d,code,bx-round(ink_l*icon_scale),iy_ink-round(ink_t*icon_scale),icon_scale)
+            tx=bx+iw+16
+        big=block['big']
+        big_size=74
+        avail=max(60,col_w-(tx-bx))
+        while big_size>48 and d.textlength(big,font=font(big_size,True,True))>avail:
+            big_size-=2
+        big_y=y_hero+round((74-big_size)*0.4)
+        d.text((tx,big_y),big,font=font(big_size,True,True),fill=0,anchor='lt')
+        y_word=y_top+148
+        word=block.get('word') or ''
+        span=block.get('span') or ''
+        if word:
+            span_w=(d.textlength(span,font=font(20,True,True))+14) if span else 0
+            shown_word=fit_text(d,word,28,max(40,col_w-span_w),True)
+            d.text((bx,y_word),shown_word,font=font(28,True),fill=0,anchor='lt')
+            word_w=d.textlength(shown_word,font=font(28,True))
+            if span:
+                d.text((bx+word_w+14,y_word+7),span,font=font(20,True,True),fill=70,anchor='lt')
+        elif span:
+            d.text((bx,y_word+6),span,font=font(20,True,True),fill=70,anchor='lt')
+        if block.get('sub'):
+            d.text((bx,y_top+194),fit_text(d,block['sub'],16,col_w),font=font(16),fill=95,anchor='lt')
+
+# 方案 A（日历、待办都关）里诗和天气分高度的几档：(天气画法, 诗区顶, 最大字号, 保底字号)。
+# 诗越长天气让得越多：大双栏 → 紧凑带 → 多句并排 → 只留一行摘要 → 整屏给诗。
+# scripts/build_poems.py 按最后一档验算，收进诗库的每一首都保证能整首放下。
+SOLO_TIERS=(('large',440,56,24),('band',306,52,22),('band',306,52,16),('summary',190,44,14),('none',150,44,12))
+
+# 紧凑日历版（只开日历）留着月历时，诗块连署名行的底边上限：再往下，六周的格子就矮过 46 了。
+CALENDAR_QUOTE_BOTTOM=402
+
+def draw_standby_env_summary(d,blocks,time_format):
+    """天气只占一行：今天、明天各压成「天气词 温度 · 提示」，给长诗让地方。"""
+    parts=[]
+    for block in blocks:
+        text=' '.join(part for part in (block.get('label'),block.get('word'),block.get('big')) if part)
+        if block.get('hint'): text+=' · '+block['hint']
+        parts.append(text)
+    d.text((34,144),fit_text(d,' ｜ '.join(parts),15,532),font=font(15),fill=75,anchor='lt')
+    d.line((34,170,566,170),fill=200,width=1)
+
+def draw_solo_weather_quote(d,blocks,quote,author,time_format):
+    """方案 A 里既有天气又有诗：逐档试，停在第一个放得下整首诗的档上。"""
+    for kind,top,max_size,floor in SOLO_TIERS:
+        plan=fit_complete(quote,532,736-top-33,max_size,floor,floor)
+        if not plan: continue
+        if kind=='large':
+            draw_standby_env_large(d,blocks,34,566,144,406)
+            d.line((34,420,566,420),fill=200,width=1)
+        elif kind=='band':
+            draw_standby_env(d,blocks,34,566,144,276,time_format)
+            d.line((34,290,566,290),fill=200,width=1)
+        elif kind=='summary': draw_standby_env_summary(d,blocks,time_format)
+        size,rows=plan
+        return draw_quote_rows(d,rows,size,author,300,top,532,True,736)
+    # 诗库里的诗都在最后一档验算过；走到这里只可能是超长的联网段落，缩到保底字号、放不下才截断。
+    draw_standby_env_summary(d,blocks,time_format)
+    return draw_quote_complete(d,quote,author,300,190,736,532,36,14,12)
+
 def draw_standby_env(d,blocks,x0,x1,top,bottom,time_format='24'):
     """底部天气带：今天、明天各占一半，中间一条细线。
 
-    字号跟着给出的高度走——只给五十来像素时是原来那条细带子，
-    给到一百多像素（日历缩小后腾出来的）就把数字、图标、天气词一起放大。
+    字号与图标跟着给出的高度走——给到一百二十像素以上时把图标、主温度、
+    天气词与明细行一起放大，让待机屏远看也能一眼扫清今明两天天气。
     """
     blocks=[block for block in (blocks or []) if block]
     height=bottom-top
     if not blocks or height<40: return
     count=len(blocks)
-    if height>=100:
-        big_size,word_size,detail_size,icon_scale,gap=46,20,15,0.6,24
+    if height>=130:
+        big_size,word_size,detail_size,icon_scale,gap=58,23,18,0.90,20
+    elif height>=118:
+        big_size,word_size,detail_size,icon_scale,gap=56,22,17,0.86,20
+    elif height>=100:
+        big_size,word_size,detail_size,icon_scale,gap=46,20,15,0.68,22
     elif height>=84:
-        big_size,word_size,detail_size,icon_scale,gap=34,17,14,0.46,22
+        big_size,word_size,detail_size,icon_scale,gap=34,17,14,0.50,22
     else:
-        big_size,word_size,detail_size,icon_scale,gap=27,15,13,0.34,20
+        big_size,word_size,detail_size,icon_scale,gap=27,15,13,0.36,20
     width=(x1-x0-(count-1)*gap)/count
-    detail_y_off=big_size+8
+    detail_y_off=max(big_size+8,round(73*icon_scale))
     content=detail_y_off+detail_size
     y0=top+max(0,round((height-content)/2))
     for index,block in enumerate(blocks):
@@ -771,15 +997,20 @@ def draw_standby_env(d,blocks,x0,x1,top,bottom,time_format='24'):
         if index: d.line((bx-gap//2,y0+4,bx-gap//2,y0+content-2),fill=205,width=1)
         tx=bx
         if block.get('code') is not None:
-            # 图标自身墨迹左起 19、右到 88（以 scale=1 计），所以按 ink 右边缘排数字才不挤也不空。
-            icon(d,block['code'] if isinstance(block['code'],int) else -1,bx,y0-round(14*icon_scale),icon_scale)
-            tx=bx+round(88*icon_scale)+10
+            code=block['code'] if isinstance(block['code'],int) else -1
+            # 不同天气图标的实际墨迹边界不同：按真实起止排布，左端贴齐明细、右端不留多余空档，
+            # 纵向上下对齐主温度且保证雨雪滴落不碰到下方的明细行。
+            ink_l=8 if code in (0,1,2) else 19
+            ink_r=70 if code==0 else 88
+            ink_y=8 if code in (1,2) else (6 if code==0 else (25 if code>=51 else 22))
+            icon(d,code,bx-round(ink_l*icon_scale),y0-round(ink_y*icon_scale),icon_scale)
+            tx=bx+round((ink_r-ink_l)*icon_scale)+10
         big=block['big']
         d.text((tx,y0),big,font=font(big_size,True,True),fill=0,anchor='lt')
         wide=d.textlength(big,font=font(big_size,True,True))
         if block.get('word'):
-            d.text((tx+wide+8,y0+round(big_size*0.42)),
-                   fit_text(d,block['word'],word_size,width-(tx-bx)-wide-10),
+            d.text((tx+wide+7,y0+round(big_size*0.33)),
+                   fit_text(d,block['word'],word_size,width-(tx-bx)-wide-9),
                    font=font(word_size),fill=0,anchor='lt')
         span=' '.join(part for part in (block.get('label'),block.get('span')) if part)
         detail=' · '.join(part for part in (span,block.get('hint')) if part)
@@ -926,6 +1157,80 @@ def _poem_sentence(chunk,face,size,width):
     """一句放得下就整句独占一行，放不下才退成逐字折行（并保证标点不落行首）。"""
     if _MEASURE.textlength(chunk,font=face)<=width: return [chunk]
     return wrap_lines(chunk,size,width,no_lead=True)
+
+def wrap_rows(text,size,width):
+    """和 wrap_poem 同样的断行，只是记成「每行有哪几句」，给整首上屏的画法用。
+
+    返回 (行列表, 是否每句都独占一行)。空行不计，免得诗里多一个空白行。
+    """
+    rows=[]; clean=True
+    for para in str(text).splitlines():
+        lines,ok=wrap_poem(para,size,width)
+        if lines==['']: continue
+        rows.extend([(line,) for line in lines])
+        clean=clean and ok
+    return (rows or [('',)]),clean
+
+POEM_CLAUSES=POEM_STOPS+'，：'
+
+def balanced_wrap(text,size,width):
+    """把单段名言按宽度折行，并尽量让各行字数均衡（避免末行只剩一两个字），标点不落行首。"""
+    lines=wrap_lines(text,size,width,no_lead=True)
+    if len(lines)<=1: return lines
+    face=font(size)
+    lo=max(size,int(_MEASURE.textlength(text,font=face)/len(lines)))
+    hi=width; best=lines
+    while lo<=hi:
+        mid=(lo+hi)//2
+        cand=wrap_lines(text,size,mid,no_lead=True)
+        if len(cand)<=len(lines):
+            best=cand; hi=mid-1
+        else:
+            lo=mid+1
+    return best
+
+def clause_rows(text,size,width):
+    """按逗号与句末标点各占一行：短诗（如绝句、律诗）高度充裕时拆行以放大字号。"""
+    face=font(size); rows=[]; clean=True
+    for para in str(text).splitlines():
+        chunk=''
+        for ch in para:
+            chunk+=ch
+            if ch in POEM_CLAUSES:
+                lines=_poem_sentence(chunk,face,size,width)
+                rows.extend([(line,) for line in lines])
+                clean=clean and _MEASURE.textlength(chunk,font=face)<=width
+                chunk=''
+        if chunk:
+            lines=_poem_sentence(chunk,face,size,width)
+            rows.extend([(line,) for line in lines])
+            clean=clean and _MEASURE.textlength(chunk,font=face)<=width
+    return (rows or [('',)]),clean
+
+def _poem_units(text):
+    """整首诗拆成句：以 。！？； 收尾；换行处（诗库里的联、阙）即使没有句号也断开。"""
+    units=[]; chunk=''
+    for para in str(text).splitlines() or ['']:
+        chunk=''
+        for ch in para:
+            chunk+=ch
+            if ch in POEM_STOPS: units.append(chunk); chunk=''
+        if chunk.strip(): units.append(chunk)
+    return units or ['']
+
+def pack_rows(text,size,width):
+    """长诗用：一行里尽量多放几句，用行数换字号。单句比一行还长时按宽度折行，标点不落行首。"""
+    face=font(size); gap=round(size*0.55); rows=[]; row=[]; used=0
+    for unit in _poem_units(text):
+        pieces=[unit] if _MEASURE.textlength(unit,font=face)<=width else wrap_lines(unit,size,width,no_lead=True)
+        for piece in pieces:
+            wide=_MEASURE.textlength(piece,font=face)
+            if row and used+gap+wide>width:
+                rows.append(tuple(row)); row=[]; used=0
+            used=used+gap+wide if row else wide
+            row.append(piece)
+    if row: rows.append(tuple(row))
+    return rows or [('',)]
 
 def paginate(text,size=22,width=540,per_page=14):
     lines=wrap_lines(text,size,width)
@@ -1452,12 +1757,17 @@ def render_home(state,current=None,time_format='24'):
 
 SETTINGS_TABS=('content','display','network')
 SETTINGS_ROWS=[(30,180+i*80,570,240+i*80) for i in range(6)]
+# 显示·待机页放 7 项（含待机一句内容切换），行距略收以留足底部提示空间。
+SETTINGS_ROWS_DISPLAY=[(30,176+i*72,570,230+i*72) for i in range(7)]
 # 内容页要放下 4 个资讯来源开关，行数比其他页多，行距相应压缩。
 SETTINGS_ROWS_CONTENT=[(30,176+i*60,570,222+i*60) for i in range(8)]
+STANDBY_QUOTE_LABELS={'follow':'跟随每日一句','quote':'仅名言','poem':'仅诗词'}
 
 
 def settings_rows(page):
-    return SETTINGS_ROWS_CONTENT if page=='content' else SETTINGS_ROWS
+    if page=='content': return SETTINGS_ROWS_CONTENT
+    if page=='display': return SETTINGS_ROWS_DISPLAY
+    return SETTINGS_ROWS
 SETTINGS_TAB_BOXES=[(30+i*184,116,202+i*184,160) for i in range(3)]
 SETTINGS_STANDBY=(214,728,386,777)
 PHOTO_BOXES=[(30+(i%2)*280,125+(i//2)*255,290+(i%2)*280,365+(i//2)*255) for i in range(4)]
@@ -1466,7 +1776,7 @@ PHOTO_BOXES=[(30+(i%2)*280,125+(i//2)*255,290+(i%2)*280,365+(i//2)*255) for i in
 def settings_hitboxes(page):
     actions={
         'content':['module_picker',('setting_cycle','module_interval'),('setting','news_wallstreetcn'),('setting','news_eastmoney'),('setting','news_xueqiu'),('setting','news_yicai'),('photos','panel'),'pair'],
-        'display':[('setting_cycle','time_format'),('setting_cycle','full_refresh'),('setting_cycle','sleep_display'),('photos','standby'),('setting_cycle','idle_minutes'),('setting','standby_wifi')],
+        'display':[('setting_cycle','time_format'),('setting_cycle','full_refresh'),('setting_cycle','sleep_display'),('photos','standby'),('setting_cycle','idle_minutes'),('setting','standby_wifi'),('setting_cycle','standby_quote_source')],
         'network':['wifi','pair','city_editor',('setting_cycle','weather_interval')],
     }
     return list(zip(SETTINGS_TAB_BOXES,[('settings_tab',key) for key in SETTINGS_TABS]))+list(zip(settings_rows(page),actions.get(page,actions['content'])))+[(SETTINGS_STANDBY,'standby'),((398,728,570,777),'pair')]
@@ -1503,6 +1813,8 @@ def render_settings(config,state,wifi_status=None,power_available=True,page='con
         row(1,'全刷频率',f"每 {settings.get('full_refresh',10)} 次变化")
         if settings.get('sleep_display')=='photo':
             standby_label='全屏图片'
+        elif settings.get('sleep_display')=='blocks':
+            standby_label='诗词版式'
         else:
             names=[label for key,label in (('standby_calendar','日历'),('standby_quote','句子'),('standby_agenda','待办'),('standby_weather','天气'),('standby_home','室内'))
                    if settings.get(key,True) is not False]
@@ -1512,6 +1824,7 @@ def render_settings(config,state,wifi_status=None,power_available=True,page='con
         idle=settings.get('idle_minutes',15)
         row(4,'自动待机','关闭' if idle==0 else f'{idle} 分钟')
         row(5,'待机断网','',bool(settings.get('standby_wifi',True)))
+        row(6,'待机一句',STANDBY_QUOTE_LABELS.get(settings.get('standby_quote_source','follow'),'跟随每日一句'))
         hint='图片等比铺满 · 番茄钟运行中保持唤醒'
     elif page=='network':
         wifi=wifi_status or {}
@@ -1626,7 +1939,7 @@ def render_wifi(status,networks,busy=False,message=''):
     return image
 
 # 宽版（有日程）有天气带时，日历最多长到这里，再往下要留给「今日及以后」和两条日程。
-AGENDA_GRID_LIMIT=606
+AGENDA_GRID_LIMIT=598
 
 def draw_standby_agenda(draw,events,current,head_y,limit,time_format='24'):
     """待机屏的「今日及以后」列表。limit 由调用方按剩余高度算，避免压到页脚。"""
@@ -1649,6 +1962,164 @@ def draw_standby_agenda(draw,events,current,head_y,limit,time_format='24'):
         draw.line((30,y+35,570,y+35),fill=210,width=1)
     return head_y+39+len(shown)*47
 
+# ---------------------------------------------------------------- 诗词版式
+# sleep_display=blocks：顶部沿用撕页头部，下面是横向天气带（今天 | 明天，可在待机勾选里关掉），
+# 剩余空间全部给内容模块（standby_block_bottom，默认当天的整首诗）。
+
+def draw_standby_masthead(d,current,lunar,term,home_main,home_sub):
+    """撕页头部：大号日期 + 月/星期 + 农历节气，右侧室内环境。方案 A 与三块版式共用。"""
+    day_str=str(current.day)
+    d.text((34,22),day_str,font=font(90,True,True),fill=0,anchor='lt')
+    meta_x=round(34+d.textlength(day_str,font=font(90,True,True))+18)
+    meta_budget=max(120,(415 if home_main else 566)-meta_x)
+    week_line=f'{current.month}月 · 星期'+'一二三四五六日'[current.weekday()]
+    d.text((meta_x,34),fit_text(d,week_line,24,meta_budget,True),font=font(24,True),fill=0,anchor='lt')
+    sub_parts=[part for part in (lunar or f'{current.year}年',term) if part]
+    d.text((meta_x,72),fit_text(d,' · '.join(sub_parts),17,meta_budget),font=font(17),fill=80,anchor='lt')
+    if home_main:
+        d.text((566,26),'室内环境',font=font(14),fill=95,anchor='rt')
+        d.text((566,49),home_main,font=font(30,True,True),fill=0,anchor='rt')
+        if home_sub: d.text((566,89),fit_text(d,home_sub,15,220),font=font(15),fill=75,anchor='rt')
+    d.line((34,128,566,128),fill=0,width=2)
+
+def draw_seal(d,cx,top,name,size=56):
+    """印章式落款方框：作者名拆成每行两个字，居中排在方框里。"""
+    chars=[ch for ch in str(name or '') if not ch.isspace()][:4]
+    d.rounded_rectangle((cx-size/2,top,cx+size/2,top+size),radius=6,outline=0,width=2)
+    # 两个字的作者名竖着排（像印章的单列），三四个字才两两一行
+    rows=[[ch] for ch in chars] if len(chars)<=2 else [chars[i:i+2] for i in range(0,len(chars),2)] or ['']
+    ratio=size/56
+    face_size=max(11,round((18 if len(rows)<3 else 15)*ratio))
+    row_h=max(13,round((22 if len(rows)<3 else 17)*ratio))
+    step_x=max(13,round(20*ratio))
+    y=top+(size-len(rows)*row_h)/2
+    for row in rows:
+        for index,ch in enumerate(row):
+            d.text((cx+(index-(len(row)-1)/2)*step_x,y+row_h/2),ch,font=font(face_size,True),fill=0,anchor='mm')
+        y+=row_h
+
+def _poem_vertical_columns(text):
+    """竖排用：按句切开（逗号、句号都断），去掉句读标点，得到按阅读顺序的列。"""
+    columns=[]; chunk=''
+    for ch in ''.join(str(text or '').split()):
+        if ch in '，。；！？、：':
+            if chunk: columns.append(chunk); chunk=''
+        else: chunk+=ch
+    if chunk: columns.append(chunk)
+    return columns
+
+def poem_vertical_plan(text,x0,x1,top,bottom,attrib_h=64):
+    """竖排的方案：从大字号往下找第一个放得下的档，返回 (列, 起点 x, 字号, 行距, 列距)；放不下返回 None。
+
+    落款（印章 + 题名）排在底部，竖排可以用满整幅宽度；一句比一列长就接着开一列（续列），
+    列数超出可用宽度就试更小的字号，全都放不下返回 None，调用方退回横排。
+    """
+    columns=_poem_vertical_columns(text)
+    if not columns: return None
+    usable=(x1-x0)-16
+    area_h=(bottom-top)-attrib_h
+    for size in range(34,15,-1):
+        pitch=size+10; col_pitch=size+22
+        max_chars=max(1,int((area_h-24)//pitch))
+        spread=[]
+        for column in columns:
+            spread.extend(column[i:i+max_chars] for i in range(0,len(column),max_chars))
+        max_cols=max(1,int(usable//col_pitch))
+        if len(spread)>max_cols: continue
+        used=(len(spread)-1)*col_pitch+size
+        x=x0+max(8,(usable-used)//2)+size/2
+        return spread,x,size,pitch,col_pitch
+    return None
+
+def draw_poem_vertical(d,plan,author,x0,x1,top,bottom,attrib_h=64):
+    """按 poem_vertical_plan 的方案画竖排诗；印章与《题名》作为落款排在底部居中。"""
+    spread,x,size,pitch,col_pitch=plan
+    block_h=max(len(column) for column in spread)*pitch
+    y0=top+max(10,((bottom-top-attrib_h)-block_h)//2)
+    for column in spread:
+        for k,ch in enumerate(column):
+            d.text((x,y0+k*pitch+pitch/2),ch,font=font(size),fill=0,anchor='mm')
+        x+=col_pitch
+    if author:
+        label=str(author)
+        name=label.split('《')[0].strip()
+        title=label[len(name):].strip() if '《' in label else ''
+        seal=44
+        max_title_w=max(40,(x1-x0)-(seal+10 if name else 0))
+        shown_title=fit_text(d,title,16,max_title_w) if title else ''
+        title_w=d.textlength(shown_title,font=font(16)) if shown_title else 0
+        total_w=(seal if name else 0)+((10 if name else 0)+title_w if shown_title else 0)
+        group_x=(x0+x1-total_w)/2
+        seal_top=(bottom-attrib_h)+max(4,(attrib_h-seal)//2)
+        if name: draw_seal(d,group_x+seal/2,seal_top,name,seal)
+        if shown_title: d.text((group_x+(seal+10 if name else 0),seal_top+seal/2),shown_title,font=font(16),fill=95,anchor='lm')
+
+def block_todo(d,config,x0,x1,top,bottom):
+    """待办：前几条未完成，方框 + 标题。"""
+    rows=[item for item in todo_items(config) if not item.get('done')]
+    d.text((x0,top+2),'待办事项',font=font(20,True),fill=0,anchor='lt')
+    if not rows:
+        d.text(((x0+x1)/2,top+80),'都完成了',font=font(15),fill=120,anchor='mm')
+        return
+    step=40
+    limit=max(1,int((bottom-top-56)//step))
+    for i,item in enumerate(rows[:limit]):
+        y=top+52+i*step
+        d.rectangle((x0,y+3,x0+15,y+18),outline=0,width=2)
+        d.text((x0+26,y),fit_text(d,' '.join(str(item.get('title','')).split()),16,x1-x0-26),font=font(16),fill=0,anchor='lt')
+
+def block_countdown(d,config,current,x0,x1,top,bottom):
+    """倒数日：离今天最近的几条，标题在左、天数在右。"""
+    rows=countdowns.ordered(config.get('countdowns'),current.date())[:5]
+    if not rows: return
+    d.text((x0,top+2),'倒数日',font=font(20,True),fill=0,anchor='lt')
+    step=min(58,(bottom-top-56)//max(1,len(rows)))
+    for i,item in enumerate(rows[:5]):
+        y=top+50+i*step
+        d.text((x0,y),fit_text(d,item['title'],19,max(90,(x1-x0)-96),True),font=font(19,True),fill=0,anchor='lt')
+        d.text((x1,y+4),countdowns.label(item['days']),font=font(15,True,True),fill=70,anchor='rt')
+
+def block_indoor(d,state,x0,x1,top,bottom):
+    """室内环境：主值放大，湿度与空气结论一行小字。"""
+    main,sub=standby_home_parts(state)
+    if not main: return
+    d.text((x0,top+2),'室内环境',font=font(20,True),fill=0,anchor='lt')
+    d.text((x0,top+44),main,font=font(40,True,True),fill=0,anchor='lt')
+    if sub: d.text((x0,top+108),fit_text(d,sub,15,x1-x0),font=font(15),fill=75,anchor='lt')
+
+def draw_standby_block(d,kind,ctx,x0,x1,top,bottom):
+    """诗词版式的内容块。模块没数据就留白；句子缺内容时退回「今日及以后」。"""
+    if kind=='quote' and not ctx['quote']: kind='agenda'
+    if kind=='weather':
+        if ctx['blocks']: draw_standby_env(d,ctx['blocks'],x0+4,x1-4,top,bottom,ctx['time_format'])
+    elif kind=='agenda':
+        limit=max(1,int((bottom-top-84)//47))
+        draw_standby_agenda(d,ctx['events'],ctx['current'],top+8,limit,ctx['time_format'])
+    elif kind=='quote':
+        attrib_h=64 if ctx['author'] else 40
+        plan=poem_vertical_plan(ctx['quote'],x0+4,x1-4,top,bottom,attrib_h)
+        if plan: draw_poem_vertical(d,plan,ctx['author'],x0,x1,top,bottom,attrib_h)
+        else: draw_quote_complete(d,ctx['quote'],ctx['author'],(x0+x1)/2,top+6,bottom-4,x1-x0-8,52,24,8)
+    elif kind=='todo': block_todo(d,ctx['config'],x0,x1,top,bottom)
+    elif kind=='countdown': block_countdown(d,ctx['config'],ctx['current'],x0,x1,top,bottom)
+    elif kind=='indoor': block_indoor(d,ctx['state'],x0,x1,top,bottom)
+
+def draw_standby_blocks(d,ctx):
+    """诗词版式：撕页头部之下是横向天气带（今天 | 明天），其余空间全部给内容模块——
+    默认是当天的整首诗，竖排放不下自动转横排，诗从不截断。天气可在待机勾选里关掉，
+    关掉后内容从头部正下方排起。"""
+    current=ctx['current']
+    home_main,home_sub=standby_home_parts(ctx['state']) if ctx['settings'].get('standby_home') is True else ('','')
+    draw_standby_masthead(d,current,ctx['lunar'],ctx['term'],home_main,home_sub)
+    def slot(value,fallback):
+        return value if value in STANDBY_BLOCK_CHOICES else fallback
+    if ctx['blocks']:
+        draw_standby_env(d,ctx['blocks'],34,566,144,276,ctx['time_format'])
+        content_top=292
+    else:
+        content_top=148
+    draw_standby_block(d,slot(ctx['settings'].get('standby_block_bottom'),'quote'),ctx,34,566,content_top,736)
+
 def render_screensaver(config,state,current=None,power_available=True):
     current=current or now()
     settings=config.get('settings') or {}
@@ -1661,85 +2132,99 @@ def render_screensaver(config,state,current=None,power_available=True):
     quote_on,source,authors=quote_setting(settings)
     # 待机屏可以单独关掉这一句；看板顶部仍然只看「每日一句」的全局开关。
     quote_on=quote_on and settings.get('standby_quote',True) is not False
+    standby_source=settings.get('standby_quote_source','follow')
+    if standby_source=='quote':
+        source=[name for name in source if name in ('motivation','philosophy')] or ['motivation','philosophy']
+    elif standby_source=='poem':
+        source=[name for name in source if name in ('anthology','poetry')] or ['anthology']
     quote,author=('','')
     if quote_on: quote,author=quote_of_day(current.date(),source,authors,festivals)
     show_calendar=settings.get('standby_calendar',True) is not False
     show_agenda=settings.get('standby_agenda',True) is not False
-    solo=False   # 紧凑版整句独占、日历让位的版式，页脚文案跟着换
-    agenda_head=None; agenda_limit=3   # 版式分支决定「今日及以后」从哪里开始、最多几条
-    # 天气/室内环境可选塞在日历下面一条带子里。待机期间不联网，所以两行都带采样时刻。
-    env_blocks=standby_weather_blocks(state,current,time_format) if settings.get('standby_weather') is True else []
+    calendar_shown=False   # 这一帧真画了月历；页脚文案跟着走（日历给整首诗让位时画的是「省电待机」）
+    agenda_head=None; agenda_limit=3   # 版式分支决定「今日及以后」从哪里开始、最多几条；None 是不画
+    blocks_mode=settings.get('sleep_display')=='blocks'
+    # 天气带放在日期下方；室内环境放到顶栏右侧，去掉电量后顶栏有充裕宽度不再截断。
+    # 诗词版式的横向天气带同样跟随这里的勾选：关掉后内容区更大。
+    want_weather=settings.get('standby_weather') is True
+    env_blocks=standby_weather_blocks(state,current,time_format) if want_weather else []
     home_line=standby_home_line(state) if settings.get('standby_home') is True else ''
     band_y0=bool(env_blocks)
     month_label=f'{current.year}年{current.month}月'
     month_font=font(32,True)
-    at=parsed_time(state.get('battery_at'))
-    fresh=at is not None and 0<=(current-at).total_seconds()<120
-    try: pct=max(0,min(100,int(state['battery']))) if fresh and state.get('battery') is not None else None
-    except (TypeError,ValueError,OverflowError): pct=None
-    charging_at=parsed_time(state.get('charging_at'))
-    charging=state.get('charging') is True and charging_at is not None and 0<=(current-charging_at).total_seconds()<120
-    label=f'{pct}%' if pct is not None else '--%'
-    d.text((570,30),label,font=font(30,True,True),fill=0,anchor='rt')
-    bx=round(570-d.textlength(label,font=font(30,True,True))-61)
-    d.rounded_rectangle((bx,35,bx+43,57),radius=3,outline=0,width=2)
-    d.rectangle((bx+45,41,bx+48,51),fill=0)
-    if pct:
-        d.rectangle((bx+4,39,bx+4+round(35*pct/100),53),fill=0)
-    caption='充电中' if charging else '请充电' if pct is not None and pct<=15 else '电量' if pct is not None else '暂未读取'
-    if charging: d.polygon([(bx+25,67),(bx+15,79),(bx+22,79),(bx+18,89),(bx+30,75),(bx+23,75)],fill=0)
-    # 电量说明原来挂在百分比下方，正好占住名言要用的位置，改到电池图标左侧同一行。
-    d.text((bx-10,47),caption,font=font(14,True),fill=60,anchor='rm')
     date_label=f'今天 {current.day}日 · 星期'+ '一二三四五六日'[current.weekday()]
     if lunar: date_label+=' · '+lunar
     events=all_events(config)
     by_day={}
     for entry in events: by_day.setdefault(entry['date'],[]).append(entry)
     weeks=month_days(current.year,current.month)
-    if show_calendar and show_agenda:
-        month_y=27 if quote else 34
-        date_y=74 if quote else 86
-        rule_y=127 if quote else 117
+    # 宽版只给句子留了一行。整首诗一行放不下时日历让位，改走「日期 + 整首诗 + 今日及以后」——
+    # 和紧凑版「日历给诗让位」是同一个规矩：宁可少看一个月，也不把诗截成半首。
+    poem_block=bool(quote) and not quote_one_line(d,quote,short_author(author))
+    if blocks_mode:
+        draw_standby_blocks(d,dict(state=state,config=config,settings=settings,current=current,events=events,
+                                   by_day=by_day,weeks=weeks,blocks=env_blocks,quote=quote,author=author,
+                                   time_format=time_format,lunar=lunar,term=term))
+    elif show_calendar and show_agenda and not poem_block:
+        calendar_shown=True
+        month_y=14 if quote else 18
+        date_y=54 if quote else 62
+        rule_y=103 if quote else 88
         d.text((30,month_y),month_label,font=month_font,fill=0,anchor='lt')
-        d.text((30,date_y),fit_text(d,date_label,15,385 if not home_line else 350),font=font(15),fill=70,anchor='lt')
-        if home_line: d.text((570,77),fit_text(d,home_line,14,168),font=font(14),fill=75,anchor='rt')
-        if quote: draw_quote(d,quote,short_author(author),570,115,540,16,left=30)
+        if home_line: d.text((570,month_y+12),fit_text(d,home_line,15,330),font=font(15),fill=75,anchor='rt')
+        d.text((30,date_y),fit_text(d,date_label,15,540),font=font(15),fill=70,anchor='lt')
+        if quote: draw_quote(d,inline(quote),short_author(author),570,92,540,16,left=30)
         d.line((30,rule_y,570,rule_y),fill=0,width=2)
-        grid_top=163; grid_bottom=163+len(weeks)*63
+        grid_top=rule_y+36; grid_bottom=grid_top+len(weeks)*63
         if band_y0:
-            # 宽版也要天气在上：带子插在横线与星期行之间，日历整体下移，
-            # 格子高度按「还给下面两条日程」的余量收，六周月份会自动压到 60 左右。
-            band_top=rule_y+8
-            draw_standby_env(d,env_blocks,30,570,band_top,band_top+104,time_format)
-            grid_top=band_top+104+24
+            # 宽版也要天气在上：去掉顶部电量后头部整体上移，把腾出来的高度给今明天气带放大，
+            # 日历格子再按「还给下面两条日程」的余量自适应。
+            band_top=rule_y+4
+            draw_standby_env(d,env_blocks,30,570,band_top,band_top+122,time_format)
+            grid_top=band_top+122+26
             rows=max(1,len(weeks))
             cell=min(63,max(44,round((AGENDA_GRID_LIMIT-grid_top)/rows)))
             grid_bottom=grid_top+rows*cell
         draw_month_grid(d,current,by_day,weeks,grid_top,grid_bottom,
-                        (grid_top-27) if band_y0 else (136 if quote else 130))
-        agenda_head=grid_bottom+14 if band_y0 else 559
+                        (grid_top-26) if band_y0 else (rule_y+10))
+        agenda_head=grid_bottom+14 if band_y0 else grid_bottom+18
         agenda_limit=2 if band_y0 else 3
-    elif show_calendar:
+    elif show_calendar and not show_agenda:
         # 末尾整周都是空的月份（比如 12 月只有 5 周）先把空行砍掉，格子才能撑满。
         weeks=list(weeks)
         while len(weeks)>1 and not any(weeks[-1]): weeks.pop()
-        d.text((30,30),month_label,font=month_font,fill=0,anchor='lt')
-        d.text((30,80),fit_text(d,date_label,17,400 if not home_line else 356),font=font(17),fill=70,anchor='lt')
-        if home_line: d.text((570,83),fit_text(d,home_line,14,168),font=font(14),fill=75,anchor='rt')
+        d.text((30,14),month_label,font=month_font,fill=0,anchor='lt')
+        if home_line: d.text((570,26),fit_text(d,home_line,15,330),font=font(15),fill=75,anchor='rt')
+        d.text((30,54),fit_text(d,date_label,17,540),font=font(17),fill=70,anchor='lt')
         # 天气带一律顶在日期行下面：先看天，再看句子和日历，视线从上往下不回头。
-        band_top=104 if band_y0 else None
-        if band_top is not None:
-            draw_standby_env(d,env_blocks,30,570,band_top,band_top+118,time_format)
-        under_band=band_top+118+16 if band_top is not None else None
-        # 整句两行以内就照旧把日历留下；三行以上（今日诗词常常整首四句八句）
-        # 就把日历整块让出来，只留整句居中——宁可少看一个月，也别把句子截半。
-        solo=bool(quote) and len(quote_fit(quote,540,None,30,22)[1])>2
+        # 句子不许砍。两行以内、不小于 22 号的照旧排；再长的（长句、整首诗）按句断行，
+        # 先按「日历留着」来排：诗块（连署名）到 402 为止，下面才排得下六周的格子。
+        # 连 16 号都排不下才把日历整块让出来，只留整首居中——宁可少看一个月，也别把诗截半。
+        quote_top=212 if band_y0 else 86
+        cal_max=38 if band_y0 else 42
+        plan=quote_block_fit(quote,540,cal_max) if quote else None
+        if quote and plan is None:
+            plan=fit_complete(quote,540,CALENDAR_QUOTE_BOTTOM-quote_top-33,cal_max,22,16,allow_clauses=False)
+        solo=bool(quote) and plan is None
+        band_kept=band_y0; top=quote_top
         if solo:
-            if under_band is None: d.line((30,106,570,106),fill=0,width=2)
-            draw_quote_full(d,quote,author,300,under_band or 132,738,540)
+            # 天气带下面放不下就连天气带一起让，诗从 106 排到底。
+            plan=None
+            for with_band,start,comfort,floor in ((True,212,22,16),(True,212,14,14),(False,106,14,14),(False,106,12,12)):
+                if with_band and not band_y0: continue
+                plan=fit_complete(quote,540,738-start-33,54,comfort,floor)
+                if plan: band_kept,top=with_band,start; break
+            else:
+                # 哪一档都放不下（只可能是超长的联网段落）：天气带也让掉，日期行下面整块给诗。
+                band_kept,top=False,106
+        if band_kept: draw_standby_env(d,env_blocks,30,570,74,206,time_format)
+        if solo:
+            if not band_kept: d.line((30,82,570,82),fill=0,width=2)
+            if plan: draw_quote_rows(d,plan[1],plan[0],author,300,top,540,True,738)
+            else: draw_quote_complete(d,quote,author,300,106,738,540,40,14,12)
         else:
-            quote_top=under_band if under_band is not None else 110
-            block_bottom=(quote_top+2) if not quote else draw_quote_block(d,quote,author,300,quote_top,540,30)
+            calendar_shown=True
+            block_bottom=draw_quote_rows(d,plan[1],plan[0],author,300,quote_top,540,False) if quote else quote_top+2
             rule_y=block_bottom+18 if quote else block_bottom
             d.line((30,rule_y,570,rule_y),fill=0,width=2)
             rows=max(1,len(weeks))
@@ -1755,37 +2240,71 @@ def render_screensaver(config,state,current=None,power_available=True):
                                 grid_top-28,18,22,12,0.667,1,67)
             else:
                 draw_month_grid(d,current,by_day,weeks,rule_y+40,736,rule_y+12,20,24,14,0.58,2,71)
-    else:
-        # 日历关掉：日期行下直接放天气带，句子最多三行，剩下的高度留给「今日及以后」。
-        # 月名也一并省掉，没有格子时它只会白占一行。
-        date_y=74 if quote else 86
-        d.text((30,date_y),fit_text(d,date_label,17,400 if not home_line else 356),font=font(17),fill=70,anchor='lt')
-        if home_line: d.text((570,date_y+3),fit_text(d,home_line,14,168),font=font(14),fill=75,anchor='rt')
-        band_top=104 if band_y0 else None
-        if band_top is not None:
-            draw_standby_env(d,env_blocks,30,570,band_top,band_top+118,time_format)
-        under_band=band_top+118+16 if band_top is not None else None
-        if show_agenda:
-            quote_top=under_band if under_band is not None else 116
-            block_bottom=draw_quote_block(d,quote,author,300,quote_top,540,30,3) if quote else quote_top
-            rule_y=block_bottom+18 if quote else block_bottom
-            d.line((30,rule_y,570,rule_y),fill=0,width=2)
-            agenda_head=rule_y+30
-            agenda_limit=max(1,min(9,(748-agenda_head-39)//47))
+    elif show_agenda:
+        # 日历关掉（或给整首诗让了位）、留着待办：日期与室内环境顶到顶部，下面依次是天气带、诗和日程。
+        # 整首诗不许砍，放不下时别的块依次让位：「今日及以后」先缩到一条，再整块让出，最后天气带也让。
+        date_y=18
+        d.text((30,date_y),fit_text(d,date_label,17,540 if not home_line else 315),font=font(17),fill=70,anchor='lt')
+        if home_line: d.text((570,date_y+2),fit_text(d,home_line,15,218),font=font(15),fill=75,anchor='rt')
+        # 带天气带时诗从 180 排起（否则 56）。诗块底不超过 575 给「今日及以后」留两条，不超过 622 留一条。
+        top=180 if band_y0 else 56
+        agenda_max=40 if band_y0 else 44
+        plan=None; band_kept=band_y0; room=None   # room：排下诗的那一档给诗块留的底边；None 表示日程也让了
+        if quote:
+            for limit,floor in ((575,20),(622,16)):
+                plan=fit_complete(quote,540,limit-top-33,agenda_max,floor,floor,allow_clauses=False)
+                if plan: room=limit; break
+            if not plan:
+                # 一条日程都留不下：日程让位，诗一直排到页脚上面。
+                plan=fit_complete(quote,540,736-top-33,52,14,14)
+            if not plan and band_y0:
+                # 天气带下面连整屏都放不下：天气带也让，日期行下面整块给诗。
+                band_kept=False; top=56
+                plan=fit_complete(quote,540,736-56-33,52,12,12)
+        if band_kept: draw_standby_env(d,env_blocks,30,570,42,174,time_format)
+        if quote:
+            if plan: block_bottom=draw_quote_rows(d,plan[1],plan[0],author,300,top,540,room is None,736 if room is None else None)
+            else: block_bottom=draw_quote_complete(d,quote,author,300,56,736,540,52,12,12,room is None)
         else:
-            solo=True
-            if under_band is None: d.line((30,106,570,106),fill=0,width=2)
-            draw_quote_full(d,quote,author,300,under_band or 132,738,540)
-    if show_agenda:
-        head=agenda_head if agenda_head is not None else 559
-        draw_standby_agenda(d,events,current,head,agenda_limit,time_format)
+            block_bottom=top-14 if band_kept else 48
+        if room or not quote:
+            rule_y=block_bottom+16 if quote else block_bottom
+            d.line((30,rule_y,570,rule_y),fill=0,width=2)
+            agenda_head=rule_y+24
+            agenda_limit=max(1,min(9,(748-agenda_head-39)//47))
+    else:
+        # 日历与待办都关掉：方案 A 撕页日历头 + 右侧室内环境 + 纵向对称大双栏天气 + 下半屏居中名言。
+        day_str=str(current.day)
+        d.text((34,22),day_str,font=font(90,True,True),fill=0,anchor='lt')
+        num_w=d.textlength(day_str,font=font(90,True,True))
+        meta_x=round(34+num_w+18)
+        home_main,home_sub=standby_home_parts(state) if settings.get('standby_home') is True else ('','')
+        meta_budget=max(120,(415 if home_main else 566)-meta_x)
+        week_line=f'{current.month}月 · 星期'+'一二三四五六日'[current.weekday()]
+        d.text((meta_x,34),fit_text(d,week_line,24,meta_budget,True),font=font(24,True),fill=0,anchor='lt')
+        sub_parts=[part for part in (lunar or f'{current.year}年',term) if part]
+        d.text((meta_x,72),fit_text(d,' · '.join(sub_parts),17,meta_budget),font=font(17),fill=80,anchor='lt')
+        if home_main:
+            d.text((566,26),'室内环境',font=font(14),fill=95,anchor='rt')
+            d.text((566,49),home_main,font=font(30,True,True),fill=0,anchor='rt')
+            if home_sub: d.text((566,89),fit_text(d,home_sub,15,220),font=font(15),fill=75,anchor='rt')
+        d.line((34,128,566,128),fill=0,width=2)
+        if quote:
+            # 有诗就先保证整首放下：天气按诗长分档让位（见 SOLO_TIERS），没有天气时整块给诗。
+            if band_y0: draw_solo_weather_quote(d,env_blocks,quote,author,time_format)
+            else: draw_quote_complete(d,quote,author,300,156,736,532,60,22,12)
+        elif band_y0:
+            draw_standby_env_large(d,env_blocks,34,566,220,600)
+    if agenda_head is not None:
+        draw_standby_agenda(d,events,current,agenda_head,agenda_limit,time_format)
         if not band_y0: d.line((30,748,570,748),fill=0,width=1)
-    hint=('电源键唤醒 · 电量为入眠时记录' if state.get('system_sleep') else
+    hint=('电源键唤醒' if state.get('system_sleep') else
           '电源键 / 轻触返回' if power_available else '轻触屏幕返回看板')
     nearest=countdowns.ordered(config.get('countdowns'),current.date())[:1]
-    footer=('距 '+fit_text(d,nearest[0]['title'],14,250)+' · '+countdowns.label(nearest[0]['days'])) if nearest else ('省电日历' if show_calendar and not solo else '省电待机')
-    d.text((30,765),footer,font=font(15),fill=75,anchor='lt')
-    d.text((570,765),hint,font=font(15),fill=75,anchor='rt')
+    footer=('距 '+fit_text(d,nearest[0]['title'],14,250)+' · '+countdowns.label(nearest[0]['days'])) if nearest else ('省电日历' if calendar_shown else '省电待机')
+    fx=34 if (blocks_mode or (not show_calendar and not show_agenda)) else 30
+    d.text((fx,765),footer,font=font(15),fill=75,anchor='lt')
+    d.text((600-fx,765),hint,font=font(15),fill=75,anchor='rt')
     return image
 
 def render_countdowns(config,current=None):
@@ -2058,7 +2577,7 @@ def render(config,state,current=None):
     if show_quote: quote,author=quote_of_day(current.date(),source,authors,festivals)
     if quote:
         quote_width=386 if batt_fresh else 540
-        draw_quote(d,quote,short_author(author),30+quote_width,38,quote_width,17,left=30,fill=0)
+        draw_quote(d,inline(quote),short_author(author),30+quote_width,38,quote_width,17,left=30,fill=0)
     text(30,53,f'{current.month}月{current.day}日',42,True)
     if lunar_label: text(30,105,lunar_label,17,fill=75)
     labels=list(festivals)+([term] if term and term not in festivals else [])

@@ -138,7 +138,7 @@ class LayoutTests(unittest.TestCase):
             self.assertEqual(result[0],303); self.assertIn('/todos?',result[2]['Location'])
             html=req('GET',prefix+'/todos?device=kindle')[1].decode()
             self.assertIn('&lt;script&gt;',html); self.assertNotIn('<script>',html)
-            self.assertIn('返回看板',html)
+            self.assertNotIn('返回看板',html); self.assertIn('本地管理',html)
             identity=self.a.store.read()['todos'][-1]['id']
             self.assertEqual(post('todo_state',1,id=identity,done='1')[0],303)
             self.assertEqual(post('todo_state',1,id=identity,done='0')[0],409)

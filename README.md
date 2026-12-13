@@ -26,8 +26,8 @@
 | 待办事项 | 勾选方框完成，后续待办自动补位，完成记录仍可查看。 |
 | 倒数日 | 纪念日、截止日期、旅行出发；最多 12 个，过去的日期显示「已过 N 天」。 |
 | 室内环境 | 接本机 Home Assistant，读取温度、湿度、PM2.5、CO₂、VOC；只发 GET，不会去动灯或空调。 |
-| 每日一句 | 内置励志与哲思，也可接入「今日诗词」联网取句；同一天恒定，手机页可换一句。 |
-| 待机桌面 | 电源键休眠/唤醒；天气带（今天/明天）、室内环境、整句名言、日程大日历或全屏图片。 |
+| 每日一句 | 内置励志与哲思，可接入「今日诗词」联网取句，或选「整首诗词」：内置唐诗、宋词三百首，每天一首完整的诗，离线可用；同一天恒定，手机页可换一句、换一首。 |
+| 待机桌面 | 电源键休眠/唤醒；日历版式（天气带、室内环境、名言或整首诗、日程大日历）或诗词版式（天气横带，大幅整首诗竖排、作者落款在右），也可全屏图片。诗再长也整首显示。 |
 | 番茄钟 | 点时间进入，默认 45 分钟，可设 5–180 分钟；圆环随时间顺时针消失。 |
 | 农历与节气 | 日期下方显示农历，星期上方显示当日节日或节气，断网可用。 |
 | 本机输入 | 看板内直接填写，支持离线拼音、英文、数字；无需切换浏览器。 |
@@ -35,7 +35,7 @@
 | 墨水屏刷新 | 启动全刷，随后每 10 次实际画面变化全刷一次，减少残影。 |
 | 无线更新 | 打开手机连接页后，电脑可在同一局域网更新程序，保留日程和待办。 |
 
-天气、资讯、RSS、今日诗词需要互联网；日程、待办、倒数日、计时与农历在本地运行。室内环境需要局域网内有一台 Home Assistant。手机管理需要局域网互通。
+天气、资讯、RSS、今日诗词需要互联网；日程、待办、倒数日、计时、农历与整首诗词在本地运行。室内环境需要局域网内有一台 Home Assistant。手机管理需要局域网互通。
 
 看板显示与系统待机分开：短按电源键进入待机，运行中的番茄钟保持前台。待机期间 Wi-Fi 关闭、所有网络循环挂起，画面不会自己刷新，唤醒后才更新。详见 [待机实测与限制](CHANGELOG.md)。
 
@@ -84,7 +84,7 @@ python install.py F:/
 
 <img src="docs/images/features.png" alt="一台老 Kindle 的六种新用途：桌面看板、待机桌面与整句诗词" width="560">
 
-| 首页（默认四槽位） | 待机：整句名言 | 待机：整首词，日历让位 |
+| 首页（默认四槽位） | 待机：月历与整句名言 | 待机：诗词版式，整首诗竖排 |
 | --- | --- | --- |
 | ![首页](docs/images/dashboard.png) | ![待机整句](docs/images/standby-quote.png) | ![整首词](docs/images/standby-poem.png) |
 
@@ -110,11 +110,12 @@ kindle-standalone/   Kindle 应用、字体、离线拼音和二维码组件
   store.py           数据读写、字段校验、默认设置
   quotes.py          每日一句：内置励志/哲思、祝福语与节日映射
   poetry.py          今日诗词接口，当天缓存与限流退避
+  anthology.py       内置整首诗词库（poems.json）：按日期取诗、换一首
   countdowns.py      倒数日数据
   feeds.py           RSS / Atom 订阅
   homeassistant.py   Home Assistant 传感器只读接入
   phone.py           手机管理页
-  check_*.py         五套回归：槽位、室内环境、手机页、待机、诗词
+  check_*.py         六套回归：槽位、室内环境、手机页、待机、诗词、整首诗词上屏
 extensions/         KUAL 启动入口
 install.py          首次 USB 安装（已有安装会拒绝覆盖）
 docs/               安装指南、使用说明、示例画面
@@ -135,7 +136,7 @@ python scripts/render_demo.py
 python scripts/build_release.py
 ```
 
-本版新增的五套回归可直接运行，都不依赖线上接口（诗词用本地 HTTP 桩冒充接口）：
+本版新增的六套回归可直接运行，都不依赖线上接口（诗词用本地 HTTP 桩冒充接口）：
 
 ```sh
 cd kindle-standalone
@@ -144,6 +145,7 @@ python check_home.py      # 室内环境：假 HA 服务器 + 真实出帧
 python check_phone.py     # 手机管理页表单不互相覆盖
 python check_standby.py   # 待机版式：文字坐标断言，不靠肉眼看图
 python check_poetry.py    # 诗词取词、缓存、限流退避、待机绘制
+python check_poems.py      # 整首诗词：词库每一首 × 每种待机版式，逐句画全、不出界
 ```
 
 Python 源码兼容 3.9。桌面端可执行 `python kindle-standalone/app.py --preview` 启动本地预览服务，生成的图像位于 `kindle-standalone/data/preview.png`；此模式不验证 Kindle 硬件接口。想按真实屏幕尺寸出图，设 `KINDLE_SCREEN=1072x1436`。
@@ -156,4 +158,4 @@ Python 源码兼容 3.9。桌面端可执行 `python kindle-standalone/app.py --
 
 **最要感谢的是原项目作者 [fangheihei-137](https://github.com/fangheihei-137/kindle-desk)**。这个看板能在老 Kindle 上跑起来，靠的是上游把 eips 显示、触摸上报、休眠唤醒、手机管理这一整套脏活都趟了一遍；四槽位、待机、诗词这些改动，也只是在他打好的地基上添了几块砖。原项目地址：<https://github.com/fangheihei-137/kindle-desk>。
 
-同时感谢 KindleModding、NiLuJe、Rime、Adobe 思源字体、lunar-python、Open-Meteo、今日诗词，以及相关开源社区。Kindle 是 Amazon 的商标，本项目为社区项目，与 Amazon 无关联。
+同时感谢 KindleModding、NiLuJe、Rime、Adobe 思源字体、lunar-python、Open-Meteo、今日诗词、chinese-poetry，以及相关开源社区。Kindle 是 Amazon 的商标，本项目为社区项目，与 Amazon 无关联。

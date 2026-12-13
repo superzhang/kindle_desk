@@ -26,13 +26,12 @@ class StandbyTests(unittest.TestCase):
         state.update(battery_at=later.isoformat(),charging_at=later.isoformat())
         self.assertEqual(first.tobytes(),ui.render_screensaver(config,state,later).tobytes())
 
-    def test_battery_and_charging_changes_only_affect_header(self):
+    def test_battery_and_charging_changes_do_not_affect_standby_frame(self):
         config=self.a.store.read()
         first=ui.render_screensaver(config,self.power(),self.moment)
         for state in (self.power(75),self.power(76,True),self.power(None)):
             other=ui.render_screensaver(config,state,self.moment)
-            self.assertNotEqual(first.crop((350,0,600,110)).tobytes(),other.crop((350,0,600,110)).tobytes())
-            self.assertEqual(first.crop((0,116,600,800)).tobytes(),other.crop((0,116,600,800)).tobytes())
+            self.assertEqual(first.tobytes(),other.tobytes())
 
     def test_stale_reading_not_presented_as_live_percentage(self):
         config=self.a.store.read(); state=self.power()
@@ -51,16 +50,16 @@ class StandbyTests(unittest.TestCase):
         self.assertEqual(self.a.display_stamp(self.moment),self.a.display_stamp(self.moment+timedelta(hours=5)))
         self.assertNotEqual(self.a.display_stamp(self.moment),self.a.display_stamp(self.moment+timedelta(days=1)))
 
-    def test_battery_poll_wakes_render_only_on_change_and_never_leaves_standby(self):
+    def test_battery_poll_updates_state_without_refreshing_or_leaving_standby(self):
         self.a.enter_standby(); self.a.redraw.clear()
         values={'battLevel':(0,'76'),'isCharging':(0,'0')}
         with patch.object(app,'command',side_effect=lambda args,**kwargs:values[args[-1]]):
-            self.a.update_battery(); self.assertEqual(self.a.requests.get_nowait(),'standby_refresh')
-            self.a.redraw.clear(); self.a.update_battery()
+            self.a.update_battery()
+            self.assertEqual(self.a.state['battery'],76)
             self.assertFalse(self.a.redraw.is_set()); self.assertTrue(self.a.requests.empty())
             values['battLevel']=(1,'unavailable'); self.a.update_battery()
             self.assertIsNone(self.a.state['battery'])
-            self.a.handle_action(self.a.requests.get_nowait())
+            self.assertFalse(self.a.redraw.is_set()); self.assertTrue(self.a.requests.empty())
             self.assertEqual(self.a.mode,'screensaver'); self.assertTrue(self.a.standby.is_set())
 
     def test_standby_network_worker_reads_local_power_without_network_polling(self):

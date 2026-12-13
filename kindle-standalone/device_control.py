@@ -279,8 +279,9 @@ class WiFiManager:
             except DeviceControlError as error:
                 LOG.warning('WIFI_REENABLE_FAILED detail=%s',error); return status
         deadline=self.monotonic()+timeout
-        recover_at=self.monotonic()+min(8.0,timeout/2)
-        next_try=self.monotonic(); recovered=False
+        recover_at=None
+        reconnected=False
+        next_ctrl=self.monotonic(); recovered=False
         while True:
             status=self.status()
             if status.get('connected') and status.get('address'): return status
@@ -293,24 +294,26 @@ class WiFiManager:
                 except DeviceControlError as error: LOG.warning('WIFI_DHCP_FAILED detail=%s',error)
                 status=self.status()
                 if status.get('address'): return status
-            elif moment>=next_try:
-                # supplicant 刚重启时控制通道还不存在，这时 reconnect 必然失败；
-                # 每 4 秒再探一次，通道回来了就立刻重连。
-                next_try=moment+4
+            elif not reconnected and moment>=next_ctrl:
+                # supplicant 刚重启时控制通道还不存在，每 2 秒探一次；
+                # 通道回来后只发一次 reconnect 并给 6 秒关联窗口，不再每 4 秒重复发把兜底无限推后。
+                # （真实 wpa_supplicant 即使没有已保存网络，reconnect 也会返回 OK。）
+                next_ctrl=moment+2
                 if self.ctrl_ready():
+                    reconnected=True
+                    recover_at=moment+min(6.0,timeout/2)
                     try:
                         self._wpa_ok(['reconnect'],'重连 WiFi')
-                        # 刚发出重连，supplicant 还要几十毫秒到几秒去关联；先别急着动兜底脚本。
-                        recover_at=max(recover_at,moment+6)
                     except DeviceControlError as error: LOG.warning('WIFI_RECONNECT_FAILED detail=%s',error)
                 else: LOG.info('WIFI_CTRL_NOT_READY')
-            if recover and not recovered and moment>=recover_at:
-                recovered=True
-                LOG.info('WIFI_RECOVER attempt')
-                try: recover()
-                except Exception as error: LOG.warning('WIFI_RECOVER_FAILED detail=%s',error)
-                # 重建网络本身要十几秒，别让它被原来的期限打断。
-                deadline=max(deadline,self.monotonic()+20)
+            if recover and not recovered and recover_at is not None and moment>=recover_at:
+                if self.ctrl_ready():
+                    recovered=True
+                    LOG.info('WIFI_RECOVER attempt')
+                    try: recover()
+                    except Exception as error: LOG.warning('WIFI_RECOVER_FAILED detail=%s',error)
+                    # 重建网络本身要十几秒，别让它被原来的期限打断。
+                    deadline=max(deadline,self.monotonic()+20)
             if moment>=deadline:
                 LOG.info('WIFI_NOT_CONNECTED state=%s',status.get('state'))
                 return status
@@ -507,7 +510,7 @@ assert(ready, "framework property unavailable")
 ready.value = 1
 local parent = assert(os.getenv("KINDLE_DASHBOARD_PARENT"))
 while true do
-    api.run_event_loop(10)
+    api.run_event_loop(2)
     local owner = io.open("/proc/" .. parent .. "/stat", "r")
     if not owner then break end
     owner:close()

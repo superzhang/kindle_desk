@@ -6,7 +6,7 @@ from datetime import datetime,timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from renderer import ROOT, TZ, now, render, render_news_detail, render_event_detail, future_events, paginate, news_items, font, Image, ImageDraw
-from store import Store, Conflict, atomic_json, CHOICE_SETTINGS, initialize_data, QUOTE_SOURCE_KEYS, QUOTE_SOURCE_LEGACY
+from store import Store, Conflict, atomic_json, CHOICE_SETTINGS, initialize_data, QUOTE_SOURCE_KEYS, QUOTE_SOURCE_LEGACY, QUOTE_SWITCH_KEYS
 import pages
 import renderer as ui
 import native_input
@@ -723,7 +723,7 @@ class Application:
         payload=poetry.save(path,payload)
         with self.lock: self.state['poetry']=payload
         LOG.info('POETRY_OK date=%s origin=%s',payload.get('date'),payload.get('origin'))
-        if not self.standby.is_set(): self.redraw.set()
+        self.quote_changed()
         return True
 
     def poetry_loop(self):
@@ -739,6 +739,18 @@ class Application:
                 self.poetry_wake.wait(1800); self.poetry_wake.clear(); continue
             self.poetry_wake.wait(900)
             self.poetry_wake.clear()
+
+    def quote_changed(self):
+        """屏上那句变了（手机上点了「换一句」「换一首」）：这是用户点名要换的，待机中也立刻重画一帧。"""
+        self.redraw.set()
+        if self.standby.is_set(): self.requests.put('standby_refresh')
+
+    def next_poem(self):
+        """手机上的「换一首」：内置诗词库当天往后顺一首，过零点回到按日期排的那首。"""
+        import anthology
+        hit=anthology.bump(self.data,now())
+        if hit: self.quote_changed()
+        return hit
 
     def home_loop(self):
         while not self.stop.is_set():
@@ -771,9 +783,8 @@ class Application:
         with self.lock:
             changed=any(self.state.get(k)!=v for k,v in values.items() if not k.endswith('_at'))
             self.state.update(values)
-        if changed and self.mode in ('dashboard','screensaver'):
+        if changed and self.mode=='dashboard':
             self.redraw.set()
-            if self.mode=='screensaver': self.requests.put('standby_refresh')
         return changed
 
     def fetch_wallstreetcn(self,ai_only=True):
@@ -2345,8 +2356,8 @@ class Application:
                     old=app.store.read(); action=values.get('action'); updates={}; target='/modules'; message='已保存，Kindle 会自动更新。'
                     if action=='module': updates={k:values.get(k) for k in ('panel_module','module_interval')}
                     elif action=='settings':
-                        fields=('time_format','weather_interval','full_refresh','idle_minutes','standby_wifi','sleep_display','news_wallstreetcn','news_eastmoney','news_xueqiu','news_yicai','night_enabled','night_start','night_end','quote_enabled','quote_source',
-                                'slot_top_left','slot_top_right','slot_middle','slot_bottom')
+                        fields=('time_format','weather_interval','full_refresh','idle_minutes','standby_wifi','sleep_display','standby_quote_source','news_wallstreetcn','news_eastmoney','news_xueqiu','news_yicai','night_enabled','night_start','night_end','quote_enabled','quote_source',
+                                'slot_top_left','slot_top_right','slot_middle','slot_bottom','standby_block_bottom')
                         updates={k:values[k] for k in fields if k in values}
                         # 待机显示项是多选复选框：整组一个都不勾也要能存成「全不显示」，
                         # 所以靠隐藏字段判断这组到底有没有提交过。
@@ -2360,7 +2371,7 @@ class Application:
                         # 来源开关同理：一个都不勾也要能存下去（渲染层按混合处理）。
                         if 'quote_src_present' in values:
                             chosen=set(parsed.get('quote_src',[]))
-                            for key in QUOTE_SOURCE_KEYS:
+                            for key in QUOTE_SWITCH_KEYS:
                                 updates[key]='1' if key in chosen else '0'
                         elif 'quote_source' in values:
                             # 旧表单只提交一个「内容」下拉：按旧值铺开成三个开关，免得两套字段各自为政。
@@ -2414,6 +2425,13 @@ class Application:
                         else:
                             message='已换成新的一句。' if changed else '今天这句已经在用。'
                         target='/settings'
+                    elif action=='anthology_next':
+                        try: hit=app.next_poem()
+                        except Exception:
+                            message='没换成，请稍后再试。'
+                        else:
+                            message=('已换成 '+hit['label']+'。') if hit else '诗词库读不到，换不了。'
+                        target='/settings'
                     elif action=='refresh':
                         if not app.standby.is_set():
                             if modules.selected(old)=='finance': app.news_wake.set()
@@ -2443,6 +2461,10 @@ class Application:
                         new=app.store.change(values.get('revision',-1),'settings',payload)
                         app.settings_changed(old,new)
                     location=prefix+target+'?'+urllib.parse.urlencode(dict(message=message))
+                    # 带锚点的表单（设置页各卡片、诗词卡、HA、Wi-Fi）跳回原来的那张卡，
+                    # 别让用户在近十屏长的设置页里丢位置。锚点值只认我们自己的命名。
+                    card=str(values.get('card') or '')
+                    if re.fullmatch(r'[a-z][a-z0-9_-]{0,39}',card): location+='#'+card
                     return self.reply(303,b'',location=location)
                 except Conflict as error: return self.reply(409,phone.shell('内容已更新','<h1>请刷新后重试</h1><p>'+pages.escape(str(error))+'</p><a href="'+prefix+'/manage">返回面板</a>',prefix))
                 except (ValueError,UnicodeError,DeviceControlError) as error:

@@ -2,7 +2,7 @@
 
 产出 docs/images 下的全部配图：
 - 界面图：首页、倒数日、室内环境、日历、番茄钟、天气、模块选择、本机输入
-- 待机：大日历（宽版）、整句名言、整首诗词（日历让位）
+- 待机：大日历（宽版）、月历与整句名言、诗词版式（天气横带 + 整首诗竖排）
 - 两张宣传拼图（cover / features），由上面的界面图合成
 
 用法：`python scripts/render_demo.py`。想改分辨率设 KINDLE_SCREEN，默认按实测机
@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'kindle-standalone'))
 os.environ.setdefault('KINDLE_SCREEN', '1072x1436')
 
+import anthology
 import renderer as ui
 import native_input
 import store
@@ -103,23 +104,23 @@ def render_screens(moment):
 
 POEM = '秋晚佳晨重物华，高台复帐驻鸣笳。'
 POEM_AUTHOR = '宋祁《九日置酒》'
-LONG_POEM = ('大江东去，浪淘尽，千古风流人物。故垒西边，人道是，三国周郎赤壁。'
-             '乱石穿空，惊涛拍岸，卷起千堆雪。江山如画，一时多少豪杰。'
-             '遥想公瑾当年，小乔初嫁了，雄姿英发。羽扇纶巾，谈笑间，樯橹灰飞烟灭。'
-             '故国神游，多情应笑我，早生华发。人生如梦，一尊还酹江月。')
-LONG_AUTHOR = '苏轼《念奴娇·赤壁怀古》'
+# 整首诗那一张取自内置词库，和设备上每天轮到的是同一份文本（杜甫《登高》，一首七律）。
+POEM_WHO = ('杜甫', '登高')
 
 
 def render_standby_quote(moment):
-    """整句名言版。固定示例诗句，脚本不联网、不读本地缓存。"""
+    """待机的名言版与整首诗版。固定示例内容，脚本不联网、不读本地缓存。"""
     state = base_state(moment)
-    cfg = config_with(standby_agenda=False, standby_weather=True,
-                      standby_home=True, quote_source='poetry')
     original = ui.quote_of_day
     try:
+        cfg = config_with(standby_agenda=False, standby_weather=True, standby_home=True)
         ui.quote_of_day = lambda *a, **k: (POEM, POEM_AUTHOR)
         ui.render_screensaver(cfg, state, moment).save(OUT / 'standby-quote.png')
-        ui.quote_of_day = lambda *a, **k: (LONG_POEM, LONG_AUTHOR)
+        # 诗词版式：天气横带之下，整首诗竖排（作者印章在右）
+        author, title = POEM_WHO
+        poem = next(row for row in anthology.load() if (row[1], row[0]) == POEM_WHO)[2]
+        cfg = config_with(sleep_display='blocks', standby_weather=True, standby_home=True)
+        ui.quote_of_day = lambda *a, **k: (poem, author + '《' + title + '》')
         ui.render_screensaver(cfg, state, moment).save(OUT / 'standby-poem.png')
     finally:
         ui.quote_of_day = original
@@ -195,8 +196,8 @@ def build_composites():
     d.text((W // 2, 160), '安装完成后，无需电脑常开', font=font_at(36), fill=(62, 62, 60), anchor='mm')
     d.line((W // 2 - 70, 192, W // 2 + 70, 192), fill=ACCENT, width=5)
 
-    trio = [('dashboard.png', '桌面看板'), ('standby-quote.png', '待机桌面'),
-            ('standby-poem.png', '整句诗词')]
+    trio = [('dashboard.png', '桌面看板'), ('standby-quote.png', '待机月历'),
+            ('standby-poem.png', '整首诗词')]
     slot_w, gap = 318, 34
     x = (W - (slot_w * 3 + gap * 2)) // 2
     trio_top = 226
@@ -213,7 +214,7 @@ def build_composites():
              ('日程与日历', '通栏两列七条，按月查看'),
              ('待办与倒数日', '点选完成，自动补位'),
              ('农历与节气', '日期下方，断网可用'),
-             ('每日一句', '内置名言或今日诗词'),
+             ('每日一句', '名言，或每天一首整首诗词'),
              ('资讯与番茄钟', '近 48 小时缓存，圆环计时')]
     list_top = trio_top + body.height + 96
     for i, (title, desc) in enumerate(feats):

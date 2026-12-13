@@ -64,6 +64,28 @@ class WifiResumeTests(unittest.TestCase):
         self.assertEqual(len(self.recover_calls),1,'supplicant 里网络没了，只能按凭据重建')
         self.assertTrue(any(args[-1]=='reconnect' for args in self.calls),'先试 reconnect 再兜底')
 
+    def test_recover_runs_even_when_reconnect_returns_ok_without_associating(self):
+        """真机 wpa_supplicant 即使空配置，reconnect 也会返回 OK；兜底不能被无限推后。"""
+        original=self.runner
+        def empty_supplicant(args,timeout=3):
+            if args[0]=='wpa_cli' and args[-1]=='reconnect':
+                self.calls.append(args)
+                return 0,'OK'
+            return original(args,timeout)
+        wifi=device_control.WiFiManager(runner=empty_supplicant,sleep=self.clock.sleep,monotonic=self.clock)
+        status=wifi.ensure_connected(timeout=30,recover=self.recover)
+        self.assertTrue(status['connected'])
+        self.assertEqual(len(self.recover_calls),1,'reconnect 返回 OK 但未关联时必须触发兜底脚本')
+
+    def test_recover_waits_for_ctrl_socket_instead_of_firing_early(self):
+        """控制通道晚于 8 秒才起来时，兜底不能在通道未就绪时提前空跑浪费掉。"""
+        self.ctrl_up_at=10.0
+        self.reconnect_ok=False
+        status=self.manager().ensure_connected(timeout=30,recover=self.recover)
+        self.assertTrue(status['connected'])
+        self.assertEqual(len(self.recover_calls),1)
+        self.assertGreaterEqual(self.recover_calls[0],10.0)
+
     def test_recover_failure_is_swallowed_and_status_is_returned(self):
         self.reconnect_ok=False
         def broken(): raise RuntimeError('autowifi.sh 挂了')
