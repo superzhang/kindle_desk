@@ -94,9 +94,10 @@ def home(app,prefix,message=''):
     body+='</section>'
     home_state=app.state.get('home') or {}
     home_readings=[]
-    for key,label,unit in ha.FIELDS:
-        row=(home_state.get('values') or {}).get(key) or {}
-        if row.get('ok'): home_readings.append('<span>'+e(label+' '+ha.fmt(key,row.get('value'))+str(row.get('unit') or ''))+'</span>')
+    if home_state.get('configured') is not False:
+        for key,label,unit in ha.FIELDS:
+            row=(home_state.get('values') or {}).get(key) or {}
+            if row.get('ok'): home_readings.append('<span>'+e(label+' '+ha.fmt(key,row.get('value'))+str(row.get('unit') or ''))+'</span>')
     home_note=('<div class="readings">'+''.join(home_readings)+'</div>') if home_readings else '<p class="muted">接入 Home Assistant 的温度、湿度与空气质量</p>'
     body+='<section class="card"><div class="row"><h2>室内环境</h2><span class="badge">'+('已连接' if home_state.get('configured') else '未连接')+'</span></div>'+home_note
     if home_state.get('error'): body+='<p class="notice error">'+e(home_state['error'])+'</p>'
@@ -210,7 +211,7 @@ def settings_page(app,prefix,message=''):
         picks+='<label><input type="checkbox" name="standby_shown" value="'+key+'"'+checked+'><span>'+e(name)+'<small>'+e(hint)+'</small></span></label>'
     inner='<h2>墨水屏与待机</h2>'+select('full_refresh','消除残影 · 完整刷新',settings['full_refresh'],[(5,'每 5 次变化'),(10,'每 10 次变化'),(20,'每 20 次变化'),(50,'每 50 次变化')])+select('idle_minutes','无操作自动待机',settings['idle_minutes'],[(0,'关闭自动待机'),(5,'5 分钟'),(15,'15 分钟'),(30,'30 分钟'),(60,'60 分钟')])+select('standby_wifi','待机时 Wi-Fi',int(settings['standby_wifi']),[(1,'关闭，唤醒时恢复'),(0,'保持当前设置')])+select('sleep_display','待机画面',settings['sleep_display'],[('calendar','日历版式 · 按下面勾选绘制'),('blocks','诗词版式 · 天气横带 + 大幅诗词'),('photo','选中的图片')])+select('standby_block_bottom','诗词版式 · 内容模块',settings['standby_block_bottom'],[(c,STANDBY_BLOCK_LABELS[c]) for c in STANDBY_BLOCK_CHOICES])+select('standby_quote_source','待机每日一句内容',settings['standby_quote_source'],[('follow','跟随每日一句设置'),('quote','仅名言 · 励志与哲学家'),('poem','仅诗词 · 整首诗词 / 今日诗词')])
     inner+='<label style="margin-top:16px">待机屏上显示 · 勾选即显示</label><input type="hidden" name="standby_shown_present" value="1"><div class="picks">'+picks+'</div>'
-    inner+='<p class="muted">默认为日历、每日一句、待办、天气、室内环境全开。关掉日历后句子与日程会占满整屏；关掉每日一句则整块留给日历。「诗词版式」忽略这里的勾选：日期头不变，天气横向铺一行，剩余空间全给内容模块（按上面下拉选择，默认当天的整首诗）；诗竖排、放不下自动转横排，天气可在待机显示里关掉让诗更大。番茄钟计时中保持唤醒，系统深度休眠期间画面静止。</p><a href="'+prefix+'/photos">选择待机图片</a>'
+    inner+='<p class="muted">默认为日历、每日一句、待办、天气、室内环境全开。关掉日历后句子与日程会占满整屏；关掉每日一句则整块留给日历。「诗词版式」下日历/日程等勾选不再生效：日期头不变，天气横向铺一行（可在待机显示里关掉让诗更大），剩余空间全给内容模块（按上面下拉选择，默认当天的整首诗）；每日一句开关仍决定内容区是否显示诗词；诗竖排、放不下自动转横排。番茄钟计时中保持唤醒，系统深度休眠期间画面静止。</p><a href="'+prefix+'/photos">选择待机图片</a>'
     body+=setting_card(app,prefix,config,inner,'保存显示设置','display')
     inner='<h2>夜间自动熄屏</h2><p class="muted">到点自动进入待机，早上到时间自动回到看板。设备会随系统一起休眠，比整夜亮屏省电。</p>'+select('night_enabled','开关',int(settings['night_enabled']),[(1,'开启'),(0,'关闭')])+field('night_start','熄屏时间',settings['night_start'],kind='time')+field('night_end','回到看板时间',settings['night_end'],kind='time')+'<p class="muted">夜间被手动唤醒后，会先给 10 分钟再判断，不会刚点两下就睡回去。</p>'
     body+=setting_card(app,prefix,config,inner,'保存夜间设置','night')
@@ -279,9 +280,10 @@ def settings_page(app,prefix,message=''):
     body+=setting_card(app,prefix,config,inner,'保存资讯来源','news')
     config_ha=app.home_config(); home_state=app.state.get('home') or {}
     readings=[]
-    for key,label,unit in ha.FIELDS:
-        row=(home_state.get('values') or {}).get(key) or {}
-        if row.get('ok'): readings.append(label+' '+ha.fmt(key,row.get('value'))+str(row.get('unit') or ''))
+    if home_state.get('configured') is not False:
+        for key,label,unit in ha.FIELDS:
+            row=(home_state.get('values') or {}).get(key) or {}
+            if row.get('ok'): readings.append(label+' '+ha.fmt(key,row.get('value'))+str(row.get('unit') or ''))
     status=('已连接 · '+' · '.join(readings[:3])) if readings else ('已保存，暂无读数' if home_state.get('configured') else '尚未连接')
     body+='<section class="card" id="ha"><div class="row"><h2>室内环境 · Home Assistant</h2><span class="badge">'+e(status)+'</span></div>'
     body+='<p class="muted">只读取传感器，不会开关任何设备，数据只在你家局域网里。地址形如 http://192.168.2.10:8123；令牌在 HA 的「用户资料 → 安全 → 长期访问令牌」里生成。实体名可以留空，留空的项不会显示。</p>'

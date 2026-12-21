@@ -9,8 +9,9 @@ import ast, hashlib, os, shutil, sys, json
 ROOT=Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT))
 import updater
-# 与 install.py 同一个来源，新增模块只改 updater.CORE 一处
-PROGRAM=list(updater.CORE)+['updater.py','start.sh']
+# 与 install.py 同一个来源，新增模块只改 updater.CORE 一处；
+# autowifi.sh 不进 CORE（无线更新包要兼容旧版 updater 的白名单），和 updater.py/start.sh 一样随 USB 同步。
+PROGRAM=list(updater.CORE)+['updater.py','start.sh','autowifi.sh']
 LIBRARY_ENTRY='IndependentDashboard.sh'
 
 def find_kindle():

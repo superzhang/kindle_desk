@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'kindle-standalone'))
-import app, renderer as ui, pages
+import app, layout, renderer as ui, pages
 from store import Store, Conflict, atomic_json
 
 def fixture():
@@ -82,6 +82,71 @@ class LayoutTests(unittest.TestCase):
         self.assertNotEqual(self.a.tap_action(100,740),'editor')
         self.a.drawing=True
         self.assertIsNone(self.a.tap_action(330,216))
+    def test_wide_agenda_and_todo_hit_each_cell_by_column(self):
+        # 只留一个通栏槽位：日程/待办都会排成左右两列，点右列必须命中右列那一条，
+        # 不能因为只比较 y 就落回左列。
+        for module in ('agenda','todo'):
+            config=self.a.store.read()
+            settings=dict(config['settings'],slot_top_left='off',slot_top_right='off',
+                          slot_middle=module,slot_bottom='off')
+            atomic_json(self.path,dict(config,settings=settings,revision=config['revision']+1))
+            a=app.Application(self.root); a.frame(capture=True)
+            plan=layout.slots(a.preferences())
+            self.assertEqual([(key,name) for key,name,_,_ in plan],[('middle',module)])
+            box=plan[0][2]; rows=layout.rows(box,module,True)
+            self.assertGreaterEqual(len(rows),4)
+            if module=='agenda':
+                self.assertGreaterEqual(len(a.shown_events),4)
+                for index,row in enumerate(rows):
+                    expected=('event',index) if index<len(a.shown_events) else None
+                    self.assertEqual(a.tap_action((row[0]+row[2])//2,(row[1]+row[3])//2),expected,
+                                     '日程第 %d 格 %r'%(index,row))
+                # 右列第一行是第二条，不是左列第一条
+                self.assertEqual(a.tap_action(rows[1][0]+10,rows[1][1]+10),('event',1))
+            else:
+                self.assertGreaterEqual(len(a.shown_todos),4)
+                for index,row in enumerate(rows):
+                    action=a.tap_action(row[0]+20,(row[1]+row[3])//2)
+                    self.assertEqual(action,('todo_state',a.shown_todos[index]['id'],'1',a.shown_revision),
+                                     '待办第 %d 格 %r'%(index,row))
+                # 右列文字区仍打开待办列表
+                self.assertEqual(a.tap_action(rows[1][0]+80,rows[1][1]+10),'todos')
+
+    def test_finance_panel_rows_follow_visible_list_and_source_filter(self):
+        self.a.change_setting('news_xueqiu',False)
+        stamp=int(ui.now().timestamp())
+        items=[dict(name='标题%d'%i,source='雪球' if i%2 else '华尔街见闻',time=stamp-i,content='正文')
+               for i in range(12)]
+        self.a.state['news']=items
+        self.a.mode='dashboard'; self.a.frame(capture=True)
+        visible=[item['name'] for item in self.a.shown_news]
+        self.assertTrue(visible)
+        self.assertNotIn('标题1',visible,'关掉的来源不该出现在可见列表里')
+        expected=[item['name'] for item in ui.enabled_news(self.a.store.read(),items)][:len(visible)]
+        self.assertEqual(visible,expected)
+        rows=layout.rows(layout.BOXES['middle'],'news',True)
+        self.assertEqual(len(visible),len(rows))
+        for index,row in enumerate(rows):
+            self.assertEqual(self.a.tap_action((row[0]+row[2])//2,(row[1]+row[3])//2),('news',index))
+        # 行距是 25 而不是旧的 27：第二行开头（+1）不能被旧公式算成第一行
+        self.assertEqual(self.a.tap_action(100,rows[1][1]+1),('news',1))
+
+    def test_compact_photo_slot_does_not_show_finance_headlines(self):
+        self.a.change_setting('panel_module','photo')
+        self.a.state['news']=[dict(name='财经标题',source='华尔街见闻',time=int(ui.now().timestamp()),content='正文')]
+        config=self.a.store.read()
+        settings=dict(config['settings'],slot_top_left='news',slot_top_right='todo',
+                      slot_middle='weather',slot_bottom='agenda')
+        atomic_json(self.path,dict(config,settings=settings,revision=config['revision']+1))
+        a=app.Application(self.root)
+        a.state['news']=self.a.state['news']
+        a.frame(capture=True)
+        self.assertEqual(a.shown_news,[])
+        action=a.tap_action(100,165)
+        self.assertEqual(action,('panel_detail','photo'))
+        a.handle_action(action)
+        self.assertEqual(a.mode,'module')
+
     def test_calendar_leap_year_and_day_selection(self):
         self.draw('calendar'); self.a.calendar_year=2024; self.a.calendar_month=2
         self.draw()

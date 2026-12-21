@@ -846,6 +846,7 @@ def standby_weather_blocks(state,current,time_format='24'):
 def standby_home_line(state):
     """日期行右边那句室内环境：只留温度、湿度与空气结论，一行放得下。"""
     home=state.get('home') if isinstance(state.get('home'),dict) else {}
+    if home.get('configured') is False: return ''
     values=home.get('values') if isinstance(home.get('values'),dict) else {}
     if not values: return ''
     temp=values.get('temp') or {}; humidity=values.get('humidity') or {}
@@ -860,6 +861,7 @@ def standby_home_line(state):
 def standby_home_parts(state):
     """撕页待机顶栏右侧的室内环境块：主值放温度，副行放湿度与空气结论。"""
     home=state.get('home') if isinstance(state.get('home'),dict) else {}
+    if home.get('configured') is False: return '',''
     values=home.get('values') if isinstance(home.get('values'),dict) else {}
     if not values: return '',''
     temp=values.get('temp') or {}; humidity=values.get('humidity') or {}
@@ -1859,13 +1861,18 @@ def render_photo_picker(photos,paths,config,target='panel',page=0,total=1,messag
     from PIL import ImageOps
     image,d=section_frame('选择待机图片' if target=='standby' else '选择模块图片',message or '轻触图片使用 · 手机图标可扫码上传')
     selected=config['settings'].get('standby_photo' if target=='standby' else 'panel_photo')
+    # 缩略图是真实像素，粘贴坐标必须和 _ScaledDraw 一样乘 SCALE / 加 PAD_Y，
+    # 否则在 1072 宽的高分屏上会缩成一小块挤在左上角。
+    thumb_box=(round(240*SCALE),round(192*SCALE))
     for item,box in zip(photos,PHOTO_BOXES):
         x,y,right,bottom=box; active=item['id']==selected
         d.rounded_rectangle(box,radius=6,outline=0 if active else 140,width=3 if active else 1)
         try:
             with Image.open(paths[item['id']]) as source:
-                thumb=ImageOps.contain(source.convert('L'),(240,192))
-            image.paste(thumb,(x+(260-thumb.width)//2,y+8+(192-thumb.height)//2))
+                thumb=ImageOps.contain(source.convert('L'),thumb_box)
+            origin_x=round(x*SCALE)+(round(260*SCALE)-thumb.width)//2
+            origin_y=PAD_Y+round(y*SCALE)+round(8*SCALE)+(thumb_box[1]-thumb.height)//2
+            image.paste(thumb,(origin_x,origin_y))
         except (OSError,KeyError):
             d.text((x+130,y+90),'图片不可用',font=font(18),fill=70,anchor='mm')
         d.text((x+12,bottom-28),fit_text(d,item['name'],16,200),font=font(16),fill=0,anchor='lt')
@@ -2489,7 +2496,8 @@ def paint_news_list(d,box,config,state,current,wide=False,time_format='24',panel
     x0,y0,x1,y1=box
     panel=panel or state.get('panel') or {'kind':'finance'}
     kind=kind or panel.get('kind','finance')
-    if kind in ('news','rss')+layout.TREND_KINDS: feed=list(panel.get('items') or [])
+    if kind in ('photo','usage'): feed=[]
+    elif kind in ('news','rss')+layout.TREND_KINDS: feed=list(panel.get('items') or [])
     else: feed=enabled_news(config,news_items(state.get('news')))
     title=layout.news_title(config.get('settings') or {}) if kind=='finance' else (panel.get('title') or '金融资讯')
     d.text((x0,y0+10),fit_text(d,title,23,x1-x0-70,True),font=font(23,True),fill=0,anchor='lt')

@@ -8,8 +8,10 @@ sys.path.insert(0,str(SOURCE))
 from store import initialize_data
 from updater import CORE
 
-# 程序清单以 updater.CORE 为准，再补更新器和两个入口脚本
-FILES=CORE+('updater.py','start.sh','IndependentDashboard.sh')
+# 程序清单以 updater.CORE 为准，再补更新器、两个入口脚本和 Wi-Fi 兜底脚本。
+# autowifi.sh 不进 updater.CORE：无线更新包要兼容设备上旧版 updater 的白名单，
+# 它和 updater.py 一样随 USB 首次安装/同步下发。
+FILES=CORE+('updater.py','start.sh','IndependentDashboard.sh','autowifi.sh')
 IGNORE=shutil.ignore_patterns('__pycache__','*.pyc','*.pyo')
 
 def check_source():

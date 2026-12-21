@@ -114,6 +114,56 @@ class DetailLayout(unittest.TestCase):
         self.assertEqual(self.a.store.read()['settings']['standby_photo'],identities[0])
         self.assertEqual(self.a.store.read()['settings']['sleep_display'],'photo')
 
+    def test_disconnected_home_ignores_cached_readings(self):
+        import homeassistant as ha
+        ha.save_config(self.root/'data/home.json','http://192.168.1.5:8123','x'*24,
+                       dict(temp='sensor.living_room_temperature'))
+        atomic_json(self.root/'data/home-cache.json',dict(
+            values=dict(temp=dict(ok=True,value=26.0,unit='°C'),humidity=dict(ok=True,value=40.0)),
+            at=time.time()))
+        connected=app.Application(self.root)
+        self.assertTrue(ui.standby_home_line(connected.state))
+        self.assertTrue(ui.standby_home_parts(connected.state)[0])
+        (self.root/'data/home.json').unlink()
+        disconnected=app.Application(self.root)
+        self.assertEqual(ui.standby_home_line(disconnected.state),'')
+        self.assertEqual(ui.standby_home_parts(disconnected.state),('',''))
+        page=phone.home(disconnected,'/test').decode()
+        self.assertNotIn('已连接 ·',page)
+        self.assertIn('未连接',page)
+
+    def test_high_resolution_photo_paste_is_scaled(self):
+        import os,subprocess,sys
+        script='''
+import sys
+from pathlib import Path
+from PIL import Image
+root=Path(sys.argv[1]); sys.path.insert(0,str(Path(sys.argv[2])))
+import app,modules
+from store import atomic_json
+(root/'data').mkdir()
+folder=root/'data/photos'; folder.mkdir()
+photo=folder/('a'*24+'.png'); Image.new('L',(600,800),40).save(photo)
+atomic_json(root/'data/agenda.json',dict(token='c'*48,revision=0,events=[],todos=[]))
+atomic_json(root/'data/photos.json',[dict(id='a'*24,name='照片',added_at=1,width=600,height=800)])
+a=app.Application(root)
+a.handle_action(('photos','panel'))
+image=a.frame(capture=True)
+assert image.size==(1072,1436),image.size
+assert image.getpixel((350,500))<100,'图片选择页缩略图没有贴到缩放后的格子里：%r'%(image.getpixel((350,500)),)
+panel=dict(kind='photo',title='我的图片',photo_path=str(photo))
+detail,total=modules.detail_image(panel,0)
+assert detail.size==(1072,1436),detail.size
+assert detail.getpixel((820,1050))<100,'图片详情原图没有按屏幕比例粘贴：%r'%(detail.getpixel((820,1050)),)
+print('OK')
+'''
+        with tempfile.TemporaryDirectory() as temp:
+            env=dict(os.environ,KINDLE_SCREEN='1072x1436')
+            result=subprocess.run([sys.executable,'-c',script,temp,str(ROOT)],env=env,
+                                  stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=60)
+        self.assertEqual(result.returncode,0,result.stdout.decode('utf-8','replace'))
+        self.assertIn(b'OK',result.stdout)
+
     def test_passive_wifi_status_is_escaped_and_never_runs_in_standby(self):
         status=dict(connected=True,enabled=True,ssid='<家里&WiFi>',address='192.168.1.2')
         self.a.wifi=Mock(); self.a.wifi.status.return_value=status; self.a.mode='pair'

@@ -581,6 +581,16 @@ class Application:
         settings=(config or self.config).get('settings',{})
         return any(settings.get(key,True) for key,_ in layout.NEWS_SOURCES)
 
+    def finance_needed(self,config=None):
+        """首页有没有任何槽位要显示金融资讯（或当前模块就是它）。
+
+        不能只看 panel_module：槽位可以直接选「金融资讯」，此时即使当前模块
+        是微博/图片，这个槽位也得由 news_loop 负责抓取和刷新。
+        """
+        config=config or self.store.read()
+        settings=config.get('settings') or {}
+        return 'finance' in layout.panel_kinds(settings) or modules.selected(config)=='finance'
+
     def note_activity(self):
         self.last_activity=time.monotonic()
         # 标记“该给 powerd 顺延一次屏保计时了”，由 maintain_power 实际执行。
@@ -968,7 +978,7 @@ class Application:
 
     def news_loop(self):
         while not self.stop.is_set():
-            if self.standby.is_set() or modules.selected(self.store.read())!='finance':
+            if self.standby.is_set() or not self.finance_needed():
                 self.news_wake.wait(); self.news_wake.clear(); continue
             try: self.update_news()
             except Exception as error:
@@ -1413,7 +1423,7 @@ class Application:
             if module=='todo':
                 if y<head[3]: return 'todos'
                 for index,row in enumerate(layout.rows(box,'todo',wide)):
-                    if row[1]<=y<row[3]:
+                    if row[0]<=x<row[2] and row[1]<=y<row[3]:
                         if index<len(self.shown_todos):
                             item=self.shown_todos[index]
                             if x<row[0]+44: return ('todo_state',item['id'],'1',self.shown_revision)
@@ -1423,20 +1433,23 @@ class Application:
             if module=='agenda':
                 if y<head[3]: return 'agenda'
                 for index,row in enumerate(layout.rows(box,'agenda',wide)):
-                    if row[1]<=y<row[3]:
+                    if row[0]<=x<row[2] and row[1]<=y<row[3]:
                         if index<len(self.shown_events): return ('event',index)
                         return None
                 return 'agenda'
             if module=='countdown':
                 return 'countdowns'
             if module=='news':
-                if slot_key=='middle': return self.panel_action(x,y,box)
-                if y<head[3]: return 'panel_detail'
+                kind=layout.panel_kind(settings,module)
+                if slot_key=='middle': return self.panel_action(x,y,box,kind)
+                # 图片/额度没有紧凑列表，非中间槽位只显示标题，点开全屏查看。
+                if kind in ('photo','usage'): return ('panel_detail',kind)
+                if y<head[3]: return ('panel_detail',kind) if kind else 'panel_detail'
                 for index,row in enumerate(layout.rows(box,'news',wide)):
-                    if row[1]<=y<row[3]:
+                    if row[0]<=x<row[2] and row[1]<=y<row[3]:
                         if index<len(self.shown_news): return ('news',index)
                         return None
-                return 'panel_detail'
+                return ('panel_detail',kind) if kind else 'panel_detail'
             kind=layout.panel_kind(settings,module)
             if kind:
                 # 面板类模块放在非中间槽位时只显示紧凑列表，点任意位置看该模块全屏。
@@ -1454,19 +1467,23 @@ class Application:
         if x0<=x<x0+415 and y0+4<=y<y0+44: return ('panel_detail',kind)
         if x0+415<=x<x0+485 and y0+4<=y<y0+44: return 'module_picker'
         if x0+485<=x<x0+550 and y0+4<=y<y0+44: return ('panel_refresh',kind)
-        rows=layout.rows(box,'news',True)
         # 截图时记下的列表属于哪个 kind；不一致时不按下标猜，直接给全屏列表。
         if getattr(self,'shown_panel_kind','')!=kind: return ('panel_detail',kind)
-        if rows and rows[0][1]<=y<rows[-1][3]:
-            index=(y-rows[0][1])//27
-            if kind=='finance': return ('news',index)
-            if kind in ('news','rss')+layout.TREND_KINDS:
-                if y>=rows[-1][3]-6: return ('panel_detail',kind)
-                if kind in layout.TREND_KINDS and x0+260<=x<x0+282: return None
-                if kind in layout.TREND_KINDS and x>=x0+282: index+=5
-                return ('news',index) if index<len(self.shown_news) else None
-            return ('panel_detail',kind)
-        return None
+        if kind=='finance':
+            # 金融资讯按 layout.rows() 的 25 像素步进排版（与 paint_middle_panel 共用）。
+            for index,row in enumerate(layout.rows(box,'news',True)):
+                if row[0]<=x<row[2] and row[1]<=y<row[3]:
+                    return ('news',index) if index<len(self.shown_news) else None
+            return None
+        if kind in ('news','rss')+layout.TREND_KINDS:
+            # 非金融面板由 modules.paint_panel 固定画在 386 起、步进 27 的 5 行里，
+            # 热榜是左右两列（左列 0..4，右列 5..9），命中必须按这份几何来。
+            if not (386<=y<386+27*5): return None
+            if kind in layout.TREND_KINDS and x0+260<=x<x0+282: return None
+            index=(y-386)//27
+            if kind in layout.TREND_KINDS and x>=x0+282: index+=5
+            return ('news',index) if index<len(self.shown_news) else None
+        return ('panel_detail',kind)
 
     def tap_action(self,x,y):
         if self.updating: return None
@@ -1692,14 +1709,21 @@ class Application:
         if capture:
             # 中间槽位可能显示与「当前模块」不同的面板，按下标点击要用它自己的列表。
             settings=config.get('settings') or {}
-            mid_kind=next((layout.panel_kind(settings,module) for key,module,box,wide in layout.slots(settings)
-                           if key=='middle' and module in layout.PANEL_VALUES),None)
+            middle=next(((box,layout.panel_kind(settings,module)) for key,module,box,wide in layout.slots(settings)
+                         if key=='middle' and module in layout.PANEL_VALUES),None)
+            mid_box,mid_kind=middle if middle else (None,None)
             panel=(state.get('panels') or {}).get(mid_kind) or state['panel']
             self.shown_panel_kind=panel.get('kind','')
-            if panel['kind'] in ('news','rss')+layout.TREND_KINDS:
+            if panel['kind']=='finance':
+                # 金融资讯与 paint_middle_panel 同源：同样先按来源开关过滤，条数也跟着行数走。
+                rows=layout.rows(mid_box or layout.BOXES['middle'],'news',True)
+                feed=ui.enabled_news(config,news_items(state.get('news')))[:len(rows)]
+            elif panel['kind'] in ('news','rss')+layout.TREND_KINDS:
                 feed=panel.get('items',[])[:10 if panel['kind'] in layout.TREND_KINDS else 5]
+            elif panel['kind'] in ('photo','usage'):
+                feed=[]
             else:
-                feed=news_items(state.get('news'))[:6]
+                feed=ui.enabled_news(config,news_items(state.get('news')))[:6]
             self.shown_news=copy.deepcopy(feed)
             self.shown_events=copy.deepcopy(future_events(config,current)[:max(1,layout.capacity(config.get('settings') or {},'agenda'))])
             self.shown_todos=copy.deepcopy(ui.todo_items(config,False)[:max(1,layout.capacity(config.get('settings') or {},'todo'))])
@@ -2405,10 +2429,12 @@ class Application:
                         message='已保存订阅，稍后自动抓取。' if action=='feed_save' else '已删除订阅。'
                     elif action in ('ha_save','ha_clear'):
                         if action=='ha_clear':
-                            try: (app.data/'home.json').unlink()
-                            except OSError: pass
+                            for name in ('home.json','home-cache.json'):
+                                try: (app.data/name).unlink()
+                                except OSError: pass
                             with app.lock: app.state['home']=dict(configured=False,configuring=False,error='')
                             app.redraw.set()
+                            if app.standby.is_set(): app.requests.put('standby_refresh')
                             target='/settings'; message='已断开 Home Assistant，令牌同时删除。'
                         else:
                             previous=app.home_config()
@@ -2434,8 +2460,10 @@ class Application:
                         target='/settings'
                     elif action=='refresh':
                         if not app.standby.is_set():
-                            if modules.selected(old)=='finance': app.news_wake.set()
-                            else: app.module_wake.set()
+                            if app.finance_needed(old): app.news_wake.set()
+                            if any(kind in ('news','rss','usage')+layout.TREND_KINDS
+                                   for kind in layout.panel_kinds(old.get('settings') or {})):
+                                app.module_wake.set()
                         message='已请求更新，请稍后刷新本页。'
                         # 首页和模块页都有这个按钮，回到点它的那一页。白名单避免任意跳转。
                         if values.get('back')=='manage': target='/manage'

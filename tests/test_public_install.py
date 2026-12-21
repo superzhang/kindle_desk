@@ -35,6 +35,22 @@ class PublicInstallTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'已有看板'): install.install(mount)
             self.assertEqual(marker.read_text(),'user data')
 
+    def test_deployment_lists_include_wifi_recovery_script(self):
+        import sync_standalone
+        self.assertIn('autowifi.sh',install.FILES)
+        self.assertIn('autowifi.sh',sync_standalone.PROGRAM)
+        self.assertTrue((ROOT/'kindle-standalone/autowifi.sh').is_file())
+
+    def test_public_release_excludes_device_diagnostics(self):
+        import importlib.util
+        spec=importlib.util.spec_from_file_location('build_release',ROOT/'scripts/build_release.py')
+        module=importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+        names=module.release_files()
+        self.assertIn('kindle-standalone/autowifi.sh',names)
+        self.assertNotIn('kindle-standalone/diag.sh',names)
+        self.assertNotIn('kindle-standalone/fixwifi.sh',names)
+        self.assertFalse(any('/diag' in name or '/fixdemo' in name for name in names))
+
     def test_program_copy_excludes_host_credentials_and_private_data(self):
         with tempfile.TemporaryDirectory() as temp:
             target=Path(temp)/'copy'

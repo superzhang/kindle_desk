@@ -575,8 +575,12 @@ def detail_image(panel,page=0):
     elif kind=='photo':
         if panel.get('photo_path'):
             try:
-                with Image.open(panel['photo_path']) as source: photo=ImageOps.contain(source.convert('L'),(540,545))
-                image.paste(photo,(30+(540-photo.width)//2,120+(545-photo.height)//2))
+                # 和 paint_panel 一样把逻辑坐标换算成真实像素；原图不缩放会贴到左上角。
+                box=(round(540*ui.SCALE),round(545*ui.SCALE))
+                with Image.open(panel['photo_path']) as source: photo=ImageOps.contain(source.convert('L'),box)
+                origin_x=round(30*ui.SCALE)+(box[0]-photo.width)//2
+                origin_y=ui.PAD_Y+round(120*ui.SCALE)+(box[1]-photo.height)//2
+                image.paste(photo,(origin_x,origin_y))
             except OSError: lines=['图片暂不可用，请在手机后台重新选择。']
         else: lines=['请在手机后台上传并选择图片。']
     wrapped=[]
